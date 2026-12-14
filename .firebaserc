@@ -3,12 +3,22 @@
     "default": "aghaniya-enterprises-llp"
   },
   "targets": {
+    "aghaniya": {
+      "hosting": {
+        "user": [
+          "aghaniyaenterprises"
+        ],
+        "admin": [
+          "aghaniya"
+        ]
+      }
+    },
     "aghaniya-enterprises-llp": {
       "hosting": {
-        "aghaniya-enterprises-llp": [
+        "user": [
           "aghaniya-enterprises-llp"
         ],
-        "aghaniya-enterprises-llp-admin": [
+        "admin": [
           "aghaniya-enterprises-llp-admin"
         ]
       }

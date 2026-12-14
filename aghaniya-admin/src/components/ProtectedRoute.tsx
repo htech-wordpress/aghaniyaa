@@ -1,10 +1,11 @@
+import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { useAgent } from '@/contexts/AgentContext';
-import { RefreshCw } from 'lucide-react';
+import { useAgent } from '@/hooks/useAgent';
+import { LoadingState } from '@/components/shared';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  requiredModule?: string;
+  requiredModule?: string | string[];
 }
 
 export function ProtectedRoute({ children, requiredModule }: ProtectedRouteProps) {
@@ -13,31 +14,31 @@ export function ProtectedRoute({ children, requiredModule }: ProtectedRouteProps
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <RefreshCw className="h-8 w-8 animate-spin text-primary" />
-          <p className="text-gray-500">Verifying access...</p>
-        </div>
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <LoadingState message="Verifying access..." />
       </div>
     );
   }
 
-  // Not logged in
   if (!currentAgent && !isSuperAdmin) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Check module access if a specific module is required
   if (requiredModule) {
+    const requiredList = Array.isArray(requiredModule) ? requiredModule : [requiredModule];
     const hasAccess =
       isSuperAdmin ||
       accessibleModules.includes('*') ||
-      accessibleModules.includes(requiredModule);
+      requiredList.some((mod) => accessibleModules.includes(mod));
 
     if (!hasAccess) {
       console.warn(`Access denied to module: ${requiredModule} for user: ${currentAgent?.email}`);
-      // Redirect to the first accessible module or dashboard
-      return <Navigate to="/dashboard" replace />;
+      const fallback = isSuperAdmin
+        ? '/superadmin'
+        : currentAgent?.role === 'agent' && !accessibleModules.includes('dashboard')
+          ? '/my-leads'
+          : '/dashboard';
+      return <Navigate to={fallback} replace />;
     }
   }
 

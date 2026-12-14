@@ -1,0 +1,124 @@
+/* ==========================================================================
+   Aghaniya Admin — Semantic Light & Dark Themes
+   HSL channels consumed by Tailwind CSS (`hsl(var(--token))`)
+   ========================================================================== */
+
+:root,
+.light {
+  /* Surfaces */
+  --background: 210 25% 98%;          /* Subtle cool-neutral canvas */
+  --foreground: 222 47% 11%;          /* Crisp dark slate text */
+  --card: 0 0% 100%;                  /* Pure white card surface */
+  --card-foreground: 222 47% 11%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222 47% 11%;
+  --surface-subtle: 210 20% 96%;
+  --surface-elevated: 0 0% 100%;
+
+  /* Primary & Secondary */
+  --primary: 221 83% 53%;             /* Enterprise cobalt blue */
+  --primary-foreground: 210 40% 98%;
+  --secondary: 210 20% 94%;
+  --secondary-foreground: 222 47% 11%;
+
+  /* Muted & Accent */
+  --muted: 210 20% 95%;
+  --muted-foreground: 215 16% 45%;
+  --accent: 210 25% 94%;
+  --accent-foreground: 222 47% 11%;
+
+  /* Semantic Statuses */
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 0 0% 98%;
+  --success: 142 71% 38%;
+  --success-foreground: 0 0% 98%;
+  --success-subtle: 142 76% 94%;
+  --warning: 38 92% 45%;
+  --warning-foreground: 0 0% 98%;
+  --warning-subtle: 45 93% 93%;
+  --info: 217 91% 54%;
+  --info-foreground: 0 0% 98%;
+  --info-subtle: 214 95% 93%;
+  --danger-subtle: 0 86% 95%;
+
+  /* Borders & Inputs */
+  --border: 214 24% 89%;
+  --input: 214 24% 86%;
+  --ring: 221 83% 53%;
+
+  /* Sidebar */
+  --sidebar: 0 0% 100%;
+  --sidebar-foreground: 222 47% 11%;
+  --sidebar-border: 214 24% 90%;
+  --sidebar-accent: 214 32% 95%;
+  --sidebar-accent-foreground: 221 83% 45%;
+
+  /* Data Visualization Palette */
+  --chart-1: 221 83% 53%;
+  --chart-2: 142 71% 42%;
+  --chart-3: 33 95% 50%;
+  --chart-4: 262 83% 58%;
+  --chart-5: 340 75% 55%;
+}
+
+.dark {
+  /* Surfaces */
+  --background: 224 28% 8%;
+  --foreground: 210 25% 96%;
+  --card: 224 24% 11%;
+  --card-foreground: 210 25% 96%;
+  --popover: 224 24% 12%;
+  --popover-foreground: 210 25% 96%;
+  --surface-subtle: 223 22% 14%;
+  --surface-elevated: 224 24% 13%;
+
+  /* Primary & Secondary */
+  --primary: 217 91% 60%;
+  --primary-foreground: 222 47% 11%;
+  --secondary: 222 20% 18%;
+  --secondary-foreground: 210 25% 96%;
+
+  /* Muted & Accent */
+  --muted: 222 20% 17%;
+  --muted-foreground: 215 16% 64%;
+  --accent: 222 20% 19%;
+  --accent-foreground: 210 25% 96%;
+
+  /* Semantic Statuses */
+  --destructive: 0 68% 54%;
+  --destructive-foreground: 0 0% 98%;
+  --success: 142 69% 48%;
+  --success-foreground: 222 47% 11%;
+  --success-subtle: 142 50% 16%;
+  --warning: 38 92% 55%;
+  --warning-foreground: 222 47% 11%;
+  --warning-subtle: 38 60% 17%;
+  --info: 217 91% 62%;
+  --info-foreground: 222 47% 11%;
+  --info-subtle: 217 55% 18%;
+  --danger-subtle: 0 55% 18%;
+
+  /* Borders & Inputs */
+  --border: 222 18% 20%;
+  --input: 222 18% 24%;
+  --ring: 217 91% 60%;
+
+  /* Sidebar */
+  --sidebar: 224 26% 10%;
+  --sidebar-foreground: 210 25% 92%;
+  --sidebar-border: 222 18% 18%;
+  --sidebar-accent: 222 22% 16%;
+  --sidebar-accent-foreground: 217 91% 68%;
+
+  /* Data Visualization Palette */
+  --chart-1: 217 91% 60%;
+  --chart-2: 142 69% 50%;
+  --chart-3: 33 95% 56%;
+  --chart-4: 262 83% 68%;
+  --chart-5: 340 75% 62%;
+
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.25);
+  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.35), 0 1px 2px -1px rgb(0 0 0 / 0.25);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.4), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.5), 0 4px 6px -4px rgb(0 0 0 / 0.35);
+}

@@ -5,8 +5,8 @@
   "scripts": {
     "build:dev": "npm --prefix aghaniya-user run build:dev && npm --prefix aghaniya-admin run build:dev",
     "build:prod": "npm --prefix aghaniya-user run build:prod && npm --prefix aghaniya-admin run build:prod",
-    "deploy:dev": "firebase deploy --project aghaniya",
-    "deploy:prod": "firebase deploy --project aghaniya-enterprises-llp",
+    "deploy:dev": "npm run build:dev && firebase deploy --project aghaniya",
+    "deploy:prod": "npm run build:prod && firebase deploy --project aghaniya-enterprises-llp",
     "deploy:rules:dev": "firebase deploy --project aghaniya --only database,firestore",
     "deploy:rules:prod": "firebase deploy --project aghaniya-enterprises-llp --only database,firestore"
   },

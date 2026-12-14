@@ -8,7 +8,6 @@ import { Loans } from '@/pages/Loans';
 import { LoanDetail } from '@/pages/LoanDetail';
 // import { CreditCards } from '@/pages/CreditCards';
 import { EMICalculator } from '@/pages/EMICalculator';
-import { CibilCheck } from '@/pages/CibilCheck';
 import { OurTeam } from '@/pages/OurTeam';
 
 // import { BecomeDSA } from '@/pages/BecomeDSA';
@@ -39,7 +38,6 @@ function App() {
             <Route path="/loans/:loanType" element={<LoanDetail />} />
             {/* <Route path="/credit-cards" element={<CreditCards />} /> */}
             <Route path="/emi-calculator" element={<EMICalculator />} />
-            <Route path="/cibil-check" element={<CibilCheck />} />
             <Route path="/our-team" element={<OurTeam />} />
             <Route path="/careers" element={<Careers />} />
             {/* <Route path="/becomedsa" element={<BecomeDSA />} /> */}

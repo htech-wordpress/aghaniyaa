@@ -64,9 +64,6 @@ export function Header() {
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-            {/* <Link to="/cibil-check" className="text-sm font-medium text-gray-900 hover:text-primary transition-colors">
-              Check CIBIL
-            </Link> */}
             {/* <Link to="/credit-cards" className="text-sm font-medium text-gray-900 hover:text-primary transition-colors">
               Credit Cards
             </Link> */}

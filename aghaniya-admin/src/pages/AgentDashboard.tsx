@@ -1,326 +1,402 @@
-import { useEffect, useState } from 'react';
-import { useAgent } from '@/contexts/AgentContext';
+import { useCallback, useEffect, useState } from 'react';
+import { AdminLayout } from '@/components/admin/AdminLayout';
+import {
+  EmptyState,
+  ErrorState,
+  MetricCard,
+  PageContainer,
+  PageHeader,
+  SkeletonLoader,
+} from '@/components/shared';
+import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui';
+import { useAgent } from '@/hooks/useAgent';
 import { getDatabaseInstance } from '@/lib/firebase';
 import { ref, query, orderByChild, equalTo, get } from 'firebase/database';
-import { AdminLayout } from '@/components/admin/AdminLayout';
-import { Card, CardContent, CardTitle, CardHeader, CardDescription } from '@/components/ui/card';
-import { Loader2, TrendingUp, Calendar, Clock, BarChart3, PieChart as PieIcon, Activity } from 'lucide-react';
 import {
-    AreaChart,
-    Area,
-    XAxis,
-    YAxis,
-    CartesianGrid,
-    Tooltip,
-    ResponsiveContainer,
-    PieChart,
-    Pie,
-    Cell,
-    BarChart,
-    Bar,
-    Legend
+  Activity,
+  BarChart3,
+  Calendar,
+  Clock,
+  PieChart as PieIcon,
+  RefreshCw,
+  TrendingUp,
+} from 'lucide-react';
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  BarChart,
+  Bar,
+  Legend,
 } from 'recharts';
 
-// Professional color palette
-const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d'];
+const CHART_COLORS = [
+  'hsl(var(--chart-1))',
+  'hsl(var(--chart-2))',
+  'hsl(var(--chart-3))',
+  'hsl(var(--chart-4))',
+  'hsl(var(--chart-5))',
+  '#64748b',
+];
+
+interface ChartPoint {
+  name: string;
+  leads?: number;
+  value?: number;
+  [key: string]: string | number | undefined;
+}
+
+interface RawLeadRecord {
+  status?: string;
+  category?: string;
+  createdAt?: string;
+  timestamp?: string;
+  data?: {
+    status?: string;
+    loanType?: string;
+  };
+}
 
 export function AgentDashboard() {
-    const { currentAgent } = useAgent();
-    // Start with minimal stats or 0 to update later
-    const [stats, setStats] = useState({ daily: 0, weekly: 0, monthly: 0, total: 0 });
-    const [chartData, setChartData] = useState<{
-        trend: any[];
-        status: any[];
-        category: any[];
-    }>({ trend: [], status: [], category: [] });
-    const [loading, setLoading] = useState(true);
+  const { currentAgent } = useAgent();
+  const [stats, setStats] = useState({ daily: 0, weekly: 0, monthly: 0, total: 0 });
+  const [chartData, setChartData] = useState<{
+    trend: ChartPoint[];
+    status: ChartPoint[];
+    category: ChartPoint[];
+  }>({ trend: [], status: [], category: [] });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-    useEffect(() => {
-        if (!currentAgent) return;
-        loadStats();
-    }, [currentAgent]);
-
-    const loadStats = async () => {
-        if (!currentAgent?.id) return;
-
-        const db = getDatabaseInstance();
-        if (!db) {
-            setLoading(false);
-            return;
-        }
-
-        try {
-            const leadsRef = ref(db, 'leads');
-            // Query leads assigned to the current agent
-            const q = query(leadsRef, orderByChild('assignedTo'), equalTo(currentAgent.id));
-            const snapshot = await get(q);
-
-            const now = new Date();
-            const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-            const startOfWeek = new Date(today);
-            startOfWeek.setDate(today.getDate() - today.getDay()); // Sunday as start
-
-            const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-            let daily = 0;
-            let weekly = 0;
-            let monthly = 0;
-
-            // Aggregation objects
-            const statusCounts: Record<string, number> = {};
-            const categoryCounts: Record<string, number> = {};
-            const dateCounts: Record<string, number> = {};
-
-            // Initialize last 7 days for trend
-            for (let i = 6; i >= 0; i--) {
-                const d = new Date(today);
-                d.setDate(today.getDate() - i);
-                const dateKey = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                dateCounts[dateKey] = 0;
-            }
-
-            let total = 0;
-            snapshot.forEach(childSnap => {
-                const data = childSnap.val();
-                total++;
-                const createdVal = data.createdAt || data.timestamp;
-                if (!createdVal) return;
-
-                const date = new Date(createdVal);
-
-                // Metrics
-                if (date >= today) daily++;
-                if (date >= startOfWeek) weekly++;
-                if (date >= startOfMonth) monthly++;
-
-                // Status Aggregation
-                const status = data.status || 'new';
-                statusCounts[status] = (statusCounts[status] || 0) + 1;
-
-                // Category Aggregation
-                const category = data.category || 'other';
-                categoryCounts[category] = (categoryCounts[category] || 0) + 1;
-
-                // Trend Aggregation (Last 7 Days)
-                // Simple string key match
-                const dateKey = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                if (dateCounts.hasOwnProperty(dateKey)) {
-                    dateCounts[dateKey]++;
-                }
-            });
-
-            // Transform for Recharts
-            const trendData = Object.keys(dateCounts).map(key => ({
-                name: key,
-                leads: dateCounts[key]
-            }));
-
-            const statusData = Object.keys(statusCounts).map(key => ({
-                name: key.charAt(0).toUpperCase() + key.slice(1).replace('-', ' '),
-                value: statusCounts[key]
-            }));
-
-            const categoryData = Object.keys(categoryCounts).map(key => ({
-                name: key.charAt(0).toUpperCase() + key.slice(1).replace('-', ' '),
-                value: categoryCounts[key]
-            }));
-
-            setStats({
-                daily,
-                weekly,
-                monthly,
-                total: total
-            });
-
-            setChartData({
-                trend: trendData,
-                status: statusData,
-                category: categoryData
-            });
-
-        } catch (error) {
-            console.error('Error loading stats:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    if (loading) {
-        return (
-            <AdminLayout>
-                <div className="flex items-center justify-center py-20 min-h-[500px]">
-                    <div className="flex flex-col items-center gap-4">
-                        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                        <span className="text-gray-500">Loading your dashboard analytics...</span>
-                    </div>
-                </div>
-            </AdminLayout>
-        );
+  const loadStats = useCallback(async () => {
+    if (!currentAgent?.id) {
+      setLoading(false);
+      return;
     }
 
-    return (
-        <AdminLayout>
-            <div className="space-y-8 pb-8">
-                <div>
-                    <h1 className="text-3xl font-bold text-gray-900 tracking-tight">Agent Dashboard</h1>
-                    <p className="text-gray-500 mt-2">Performance metrics and lead analytics overview.</p>
-                </div>
+    const db = getDatabaseInstance();
+    if (!db) {
+      setLoading(false);
+      return;
+    }
 
-                {/* Top Metrics Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                    <Card className="border-l-4 border-l-blue-500 shadow-sm hover:shadow-md transition-shadow">
-                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600 uppercase tracking-wider">Total Leads</CardTitle>
-                            <div className="p-2 bg-blue-50 rounded-full">
-                                <BarChart3 className="h-4 w-4 text-blue-500" />
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-3xl font-bold text-gray-900">{stats.total}</div>
-                            <p className="text-xs text-gray-500 mt-1">All time assigned leads</p>
-                        </CardContent>
-                    </Card>
+    setLoading(true);
+    setError(null);
 
-                    <Card className="border-l-4 border-l-green-500 shadow-sm hover:shadow-md transition-shadow">
-                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600 uppercase tracking-wider">Today</CardTitle>
-                            <div className="p-2 bg-green-50 rounded-full">
-                                <Clock className="h-4 w-4 text-green-500" />
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-3xl font-bold text-gray-900">{stats.daily}</div>
-                            <p className="text-xs text-gray-500 mt-1">Leads added today</p>
-                        </CardContent>
-                    </Card>
+    try {
+      const leadsRef = ref(db, 'leads');
+      const q = query(leadsRef, orderByChild('assignedTo'), equalTo(currentAgent.id));
+      const snapshot = await get(q);
 
-                    <Card className="border-l-4 border-l-purple-500 shadow-sm hover:shadow-md transition-shadow">
-                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600 uppercase tracking-wider">This Week</CardTitle>
-                            <div className="p-2 bg-purple-50 rounded-full">
-                                <Calendar className="h-4 w-4 text-purple-500" />
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-3xl font-bold text-gray-900">{stats.weekly}</div>
-                            <p className="text-xs text-gray-500 mt-1">Since Sunday</p>
-                        </CardContent>
-                    </Card>
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const startOfWeek = new Date(today);
+      startOfWeek.setDate(today.getDate() - today.getDay());
+      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-                    <Card className="border-l-4 border-l-orange-500 shadow-sm hover:shadow-md transition-shadow">
-                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600 uppercase tracking-wider">This Month</CardTitle>
-                            <div className="p-2 bg-orange-50 rounded-full">
-                                <TrendingUp className="h-4 w-4 text-orange-500" />
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-3xl font-bold text-gray-900">{stats.monthly}</div>
-                            <p className="text-xs text-gray-500 mt-1">Current calendar month</p>
-                        </CardContent>
-                    </Card>
-                </div>
+      let daily = 0;
+      let weekly = 0;
+      let monthly = 0;
 
-                {/* Charts Section */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+      const statusCounts: Record<string, number> = {};
+      const categoryCounts: Record<string, number> = {};
+      const dateCounts: Record<string, number> = {};
 
-                    {/* Trend Chart */}
-                    <Card className="lg:col-span-2 shadow-sm">
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <Activity className="h-5 w-5 text-gray-500" />
-                                Weekly Lead Trend
-                            </CardTitle>
-                            <CardDescription>Daily lead acquisition over the last 7 days</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <div style={{ width: '100%', height: 300, minHeight: 300 }}>
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <AreaChart data={chartData.trend} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                                        <defs>
-                                            <linearGradient id="colorLeads" x1="0" y1="0" x2="0" y2="1">
-                                                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.8} />
-                                                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-                                            </linearGradient>
-                                        </defs>
-                                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
-                                        <XAxis dataKey="name" stroke="#9ca3af" fontSize={12} tickLine={false} axisLine={false} />
-                                        <YAxis stroke="#9ca3af" fontSize={12} tickLine={false} axisLine={false} tickFormatter={(value) => `${value}`} />
-                                        <Tooltip
-                                            contentStyle={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e5e7eb', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                                            itemStyle={{ color: '#111827', fontWeight: 600 }}
-                                        />
-                                        <Area type="monotone" dataKey="leads" stroke="#3b82f6" strokeWidth={3} fillOpacity={1} fill="url(#colorLeads)" />
-                                    </AreaChart>
-                                </ResponsiveContainer>
-                            </div>
-                        </CardContent>
-                    </Card>
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(today);
+        d.setDate(today.getDate() - i);
+        const dateKey = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        dateCounts[dateKey] = 0;
+      }
 
-                    {/* Status Distribution */}
-                    <Card className="shadow-sm">
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <PieIcon className="h-5 w-5 text-gray-500" />
-                                Lead Status Distribution
-                            </CardTitle>
-                            <CardDescription>Breakdown of leads by current status</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <div style={{ width: '100%', height: 300, minHeight: 300 }}>
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <PieChart>
-                                        <Pie
-                                            data={chartData.status}
-                                            cx="50%"
-                                            cy="50%"
-                                            innerRadius={60}
-                                            outerRadius={80}
-                                            paddingAngle={5}
-                                            dataKey="value"
-                                        >
-                                            {chartData.status.map((_, index) => (
-                                                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                            ))}
-                                        </Pie>
-                                        <Tooltip />
-                                        <Legend verticalAlign="bottom" height={36} />
-                                    </PieChart>
-                                </ResponsiveContainer>
-                            </div>
-                        </CardContent>
-                    </Card>
+      let total = 0;
+      snapshot.forEach((childSnap) => {
+        const raw = childSnap.val() as RawLeadRecord;
+        total++;
 
-                    {/* Category Chart */}
-                    <Card className="shadow-sm">
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <BarChart3 className="h-5 w-5 text-gray-500" />
-                                Leads by Category
-                            </CardTitle>
-                            <CardDescription>Distribution across different loan types</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <div style={{ width: '100%', height: 300, minHeight: 300 }}>
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <BarChart data={chartData.category} layout="vertical" margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-                                        <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#e5e7eb" />
-                                        <XAxis type="number" stroke="#9ca3af" fontSize={12} tickLine={false} axisLine={false} />
-                                        <YAxis dataKey="name" type="category" stroke="#9ca3af" fontSize={12} tickLine={false} axisLine={false} width={100} />
-                                        <Tooltip cursor={{ fill: '#f3f4f6' }} contentStyle={{ borderRadius: '8px' }} />
-                                        <Bar dataKey="value" fill="#8884d8" radius={[0, 4, 4, 0]}>
-                                            {chartData.category.map((_, index) => (
-                                                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                            ))}
-                                        </Bar>
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
+        const createdVal = raw.createdAt || raw.timestamp;
+        if (createdVal) {
+          const date = new Date(createdVal);
+          if (date >= today) daily++;
+          if (date >= startOfWeek) weekly++;
+          if (date >= startOfMonth) monthly++;
+
+          const dateKey = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          if (Object.prototype.hasOwnProperty.call(dateCounts, dateKey)) {
+            dateCounts[dateKey]++;
+          }
+        }
+
+        // Safely read both nested `data.status` and legacy root `status`
+        const rawStatus = raw.data?.status || raw.status || 'New';
+        const normalizedStatus = rawStatus.trim().toLowerCase();
+        statusCounts[normalizedStatus] = (statusCounts[normalizedStatus] || 0) + 1;
+
+        const rawCategory = raw.category || raw.data?.loanType || 'other';
+        categoryCounts[rawCategory] = (categoryCounts[rawCategory] || 0) + 1;
+      });
+
+      const trendData: ChartPoint[] = Object.keys(dateCounts).map((key) => ({
+        name: key,
+        leads: dateCounts[key],
+      }));
+
+      const statusData: ChartPoint[] = Object.keys(statusCounts).map((key) => ({
+        name: key.charAt(0).toUpperCase() + key.slice(1).replace(/-/g, ' '),
+        value: statusCounts[key],
+      }));
+
+      const categoryData: ChartPoint[] = Object.keys(categoryCounts).map((key) => ({
+        name: key.charAt(0).toUpperCase() + key.slice(1).replace(/-/g, ' '),
+        value: categoryCounts[key],
+      }));
+
+      setStats({ daily, weekly, monthly, total });
+      setChartData({ trend: trendData, status: statusData, category: categoryData });
+    } catch (err) {
+      console.error('Error loading agent stats:', err);
+      setError('Failed to load your dashboard analytics.');
+    } finally {
+      setLoading(false);
+    }
+  }, [currentAgent?.id]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
+  return (
+    <AdminLayout>
+      <PageContainer>
+        <PageHeader
+          title="Agent Dashboard"
+          subtitle="Performance metrics and assigned lead analytics."
+          breadcrumbs={[{ label: 'Workspace' }, { label: 'Dashboard' }]}
+          secondaryActions={
+            <Button variant="outline" size="sm" onClick={() => void loadStats()} loading={loading}>
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </Button>
+          }
+        />
+
+        {error ? (
+          <ErrorState description={error} onRetry={() => void loadStats()} />
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <MetricCard
+                title="Total Leads"
+                value={stats.total}
+                loading={loading}
+                tone="primary"
+                icon={<BarChart3 className="h-4 w-4" />}
+                description="All time assigned leads"
+              />
+              <MetricCard
+                title="Today"
+                value={stats.daily}
+                loading={loading}
+                tone="success"
+                icon={<Clock className="h-4 w-4" />}
+                description="Leads added today"
+              />
+              <MetricCard
+                title="This Week"
+                value={stats.weekly}
+                loading={loading}
+                tone="info"
+                icon={<Calendar className="h-4 w-4" />}
+                description="Since Sunday"
+              />
+              <MetricCard
+                title="This Month"
+                value={stats.monthly}
+                loading={loading}
+                tone="warning"
+                icon={<TrendingUp className="h-4 w-4" />}
+                description="Current calendar month"
+              />
             </div>
-        </AdminLayout>
-    );
+
+            {loading ? (
+              <SkeletonLoader rows={2} variant="cards" />
+            ) : (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <Card className="lg:col-span-2">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-muted-foreground" />
+                      Weekly Lead Trend
+                    </CardTitle>
+                    <CardDescription>Daily lead acquisition over the last 7 days</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="h-[280px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={chartData.trend} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
+                          <defs>
+                            <linearGradient id="colorLeads" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="hsl(var(--chart-1))" stopOpacity={0.35} />
+                              <stop offset="95%" stopColor="hsl(var(--chart-1))" stopOpacity={0} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
+                          <XAxis
+                            dataKey="name"
+                            stroke="hsl(var(--muted-foreground))"
+                            fontSize={12}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            stroke="hsl(var(--muted-foreground))"
+                            fontSize={12}
+                            tickLine={false}
+                            axisLine={false}
+                            allowDecimals={false}
+                          />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: 'hsl(var(--card))',
+                              borderColor: 'hsl(var(--border))',
+                              borderRadius: '8px',
+                              color: 'hsl(var(--foreground))',
+                            }}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="leads"
+                            stroke="hsl(var(--chart-1))"
+                            strokeWidth={2.5}
+                            fillOpacity={1}
+                            fill="url(#colorLeads)"
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <PieIcon className="h-4 w-4 text-muted-foreground" />
+                      Lead Status Distribution
+                    </CardTitle>
+                    <CardDescription>Breakdown of assigned leads by current status</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {chartData.status.length === 0 ? (
+                      <EmptyState
+                        title="No status data yet"
+                        description="Assigned leads will populate this distribution."
+                      />
+                    ) : (
+                      <div className="h-[280px] w-full">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={chartData.status}
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={56}
+                              outerRadius={84}
+                              paddingAngle={4}
+                              dataKey="value"
+                            >
+                              {chartData.status.map((_, index) => (
+                                <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                              ))}
+                            </Pie>
+                            <Tooltip
+                              contentStyle={{
+                                backgroundColor: 'hsl(var(--card))',
+                                borderColor: 'hsl(var(--border))',
+                                borderRadius: '8px',
+                                color: 'hsl(var(--foreground))',
+                              }}
+                            />
+                            <Legend verticalAlign="bottom" height={36} />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <BarChart3 className="h-4 w-4 text-muted-foreground" />
+                      Leads by Category
+                    </CardTitle>
+                    <CardDescription>Distribution across loan categories</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {chartData.category.length === 0 ? (
+                      <EmptyState
+                        title="No category data yet"
+                        description="Assigned leads will populate this breakdown."
+                      />
+                    ) : (
+                      <div className="h-[280px] w-full">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={chartData.category}
+                            layout="vertical"
+                            margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="hsl(var(--border))" />
+                            <XAxis
+                              type="number"
+                              stroke="hsl(var(--muted-foreground))"
+                              fontSize={12}
+                              tickLine={false}
+                              axisLine={false}
+                              allowDecimals={false}
+                            />
+                            <YAxis
+                              dataKey="name"
+                              type="category"
+                              stroke="hsl(var(--muted-foreground))"
+                              fontSize={12}
+                              tickLine={false}
+                              axisLine={false}
+                              width={110}
+                            />
+                            <Tooltip
+                              cursor={{ fill: 'hsl(var(--muted) / 0.4)' }}
+                              contentStyle={{
+                                backgroundColor: 'hsl(var(--card))',
+                                borderColor: 'hsl(var(--border))',
+                                borderRadius: '8px',
+                                color: 'hsl(var(--foreground))',
+                              }}
+                            />
+                            <Bar dataKey="value" radius={[0, 4, 4, 0]}>
+                              {chartData.category.map((_, index) => (
+                                <Cell key={`bar-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            )}
+          </>
+        )}
+      </PageContainer>
+    </AdminLayout>
+  );
 }

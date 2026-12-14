@@ -1,213 +1,399 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { Button } from '@/components/ui/button';
-import { Card, CardHeader, CardContent } from '@/components/ui/card';
-import { Home, Database, Mail, Briefcase, FileSearch, LogOut, Settings, Shield, Users, User, Zap } from 'lucide-react';
-import { onAuthChange, isSuperUser } from '@/lib/firebase';
-import { useAgent } from '@/contexts/AgentContext';
-import { useConfig } from '@/contexts/ConfigContext';
-import { ADMIN_MODULES } from '@/config/modules';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { getAuth, type User } from 'firebase/auth';
+import {
+  Briefcase,
+  ChevronDown,
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
+  User as UserIcon,
+  Zap,
+} from 'lucide-react';
+import { onAuthChange, signOutUser } from '@/lib/firebase';
+import { useAgent } from '@/hooks/useAgent';
+import { useConfig } from '@/hooks/useConfig';
+import { useTheme } from '@/hooks/useTheme';
+import { getNavigationGroups, ROUTE_TITLES } from '@/config/navigation';
+import {
+  Avatar,
+  AvatarFallback,
+  Badge,
+  Button,
+  Drawer,
+  DrawerContent,
+  DrawerHeader,
+  DrawerTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  IconButton,
+  Tooltip,
+} from '@/components/ui';
+import { cn } from '@/lib/utils';
+
+const SIDEBAR_STORAGE_KEY = 'aghaniya_admin_sidebar_collapsed';
 
 export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const [user, setUser] = useState<any>(null);
-  const [isSuper, setIsSuper] = useState(false);
-  const { currentAgent, isAgent: isAgentRole, accessibleModules } = useAgent();
+  const [authUser, setAuthUser] = useState<User | null>(() => getAuth()?.currentUser ?? null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true';
+  });
+
+  const { currentAgent, isSuperAdmin, accessibleModules } = useAgent();
   const { companySettings } = useConfig();
-
-
+  const { resolvedTheme, toggleTheme } = useTheme();
 
   useEffect(() => {
-    const unsubscribe = onAuthChange(async (currentUser) => {
-      setUser(currentUser);
-      if (currentUser) {
-        const superUser = await isSuperUser(currentUser);
-        setIsSuper(superUser);
-      } else {
+    const unsubscribe = onAuthChange((currentUser) => {
+      setAuthUser(currentUser);
+      if (!currentUser) {
         navigate('/login');
       }
     });
-
     return () => unsubscribe();
   }, [navigate]);
 
-  const isActive = (path: string) => location.pathname === path || (path === '/leads' && location.pathname === '/dashboard');
+  const toggleSidebarCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
+      return next;
+    });
+  };
 
-  return (
-    <div className="container mx-auto py-2">
-      {/* App Header */}
-      <header className="sticky top-0 z-50 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 flex items-center justify-between mb-2 border-b border-gray-200 py-2">
-        <a href={companySettings.website || '#'} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 hover:opacity-80 transition-opacity">
-          {companySettings.companyLogo ? (
-            <img src={companySettings.companyLogo} alt="Logo" className="h-10 w-auto object-contain" />
-          ) : (
-            <div className="bg-blue-600 p-2 rounded-lg shadow-sm">
-              <Briefcase className="h-6 w-6 text-white" />
-            </div>
-          )}
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900 tracking-tight leading-none">
-              {companySettings.companyName || 'Aghaniya'}
-            </h1>
-            <p className="text-xs text-gray-500 font-medium">Admin Portal</p>
+  const navGroups = useMemo(
+    () =>
+      getNavigationGroups({
+        isSuperAdmin,
+        currentAgent,
+        accessibleModules,
+      }),
+    [isSuperAdmin, currentAgent, accessibleModules]
+  );
+
+  const routeInfo =
+    ROUTE_TITLES[location.pathname] ??
+    (location.pathname.startsWith('/performance-dashboard/')
+      ? { title: 'Agent Performance Detail', group: 'Analytics' }
+      : { title: 'Admin Portal' });
+
+  const displayName = currentAgent?.name || authUser?.displayName || (isSuperAdmin ? 'SuperAdmin' : 'Admin');
+  const displayEmail = currentAgent?.email || authUser?.email || '';
+  const displayRole = isSuperAdmin ? 'SuperAdmin' : currentAgent?.role || 'Administrator';
+  const initials = (displayName || displayEmail || 'AD').slice(0, 2).toUpperCase();
+
+  const handleLogout = async () => {
+    await signOutUser();
+    navigate('/login');
+  };
+
+  const renderNavContent = (isCollapsed: boolean) => (
+    <div className="flex h-full flex-col">
+      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {navGroups.map((group) => (
+          <div key={group.label} className="space-y-1">
+            {!isCollapsed && (
+              <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {group.label}
+              </p>
+            )}
+            <nav aria-label={group.label} className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active =
+                  location.pathname === item.path ||
+                  (item.path === '/performance-dashboard' &&
+                    location.pathname.startsWith('/performance-dashboard/'));
+                const linkEl = (
+                  <Link
+                    key={item.id}
+                    to={item.path}
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-current={active ? 'page' : undefined}
+                    className={cn(
+                      'group flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      active
+                        ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                        : 'text-sidebar-foreground/80 hover:bg-accent hover:text-foreground',
+                      isCollapsed && 'justify-center px-2'
+                    )}
+                  >
+                    <Icon
+                      className={cn(
+                        'h-4 w-4 shrink-0 transition-colors',
+                        active ? 'text-sidebar-accent-foreground' : 'text-muted-foreground group-hover:text-foreground'
+                      )}
+                      aria-hidden="true"
+                    />
+                    {!isCollapsed && <span className="truncate">{item.label}</span>}
+                  </Link>
+                );
+
+                if (isCollapsed) {
+                  return (
+                    <Tooltip key={item.id} content={item.label} side="right">
+                      {linkEl}
+                    </Tooltip>
+                  );
+                }
+
+                return linkEl;
+              })}
+            </nav>
           </div>
-        </a>
-        <div className="flex items-center gap-2 text-xs text-gray-500">
-          <span>Powered by</span>
-          <a href="https://htechdigital.com" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 font-semibold text-gray-800 bg-gray-100 px-2 py-1 rounded hover:bg-gray-200 transition-colors">
-            <Zap className="h-3 w-3 text-orange-500" />
-            H-Tech Digital
-          </a>
-        </div>
-      </header>
-
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-        <div className="lg:col-span-1">
-          <Card className="h-full flex flex-col">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div className="text-lg font-semibold">Menu</div>
-                <Button variant={isActive('/dashboard') ? 'default' : 'ghost'} size="sm" onClick={() => navigate('/dashboard')} title="Dashboard">
-                  <Home className="h-4 w-4" />
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="flex-1 flex flex-col justify-between">
-              <div className="space-y-2">
-                {isSuper ? (
-                  // SuperAdmin Menu - Only 3 items
-                  <>
-                    <Button variant={isActive('/superadmin') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/superadmin')}>
-                      <Shield className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">SuperAdmin Settings</span>
-                    </Button>
-                    <Button variant={isActive('/users') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/users')}>
-                      <Settings className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Admin Users</span>
-                    </Button>
-                    <Button variant={isActive('/agents') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/agents')}>
-                      <Users className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Agents</span>
-                    </Button>
-                    <Button variant={isActive('/site-stats') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/site-stats')}>
-                      <Zap className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Site Statistics</span>
-                    </Button>
-                    <Button variant={isActive('/loans') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/loans')}>
-                      <Briefcase className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Loan Products</span>
-                    </Button>
-                  </>
-                ) : isAgentRole ? (
-                  // Agent Menu
-                  <>
-                    <Button variant={isActive('/dashboard') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/dashboard')}>
-                      <Home className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Dashboard</span>
-                    </Button>
-                    <Button variant={isActive('/my-leads') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/my-leads')}>
-                      <Database className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Self Leads</span>
-                    </Button>
-
-                    <Button variant={isActive('/user-profile') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/user-profile')}>
-                      <User className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">User Profile</span>
-                    </Button>
-                  </>
-                ) : currentAgent?.role === 'manager' ? (
-                  // Manager Menu - Dashboard + Team Dashboard + Regular items
-                  <>
-                    <Button variant={isActive('/dashboard') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/dashboard')}>
-                      <Home className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Dashboard</span>
-                    </Button>
-
-                    <Button variant={isActive('/team-dashboard') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/team-dashboard')}>
-                      <Users className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Team Dashboard</span>
-                    </Button>
-
-                    <Button variant={isActive('/leads/manual') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/leads/manual')}>
-                      <Database className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Manual Leads</span>
-                    </Button>
-
-                    <Button variant={isActive('/leads/website') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/leads/website')}>
-                      <FileSearch className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Website Leads</span>
-                    </Button>
-
-                    <Button variant={isActive('/leads/contacts') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/leads/contacts')}>
-                      <Mail className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Contact</span>
-                    </Button>
-
-                    <Button variant={isActive('/leads/careers') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/leads/careers')}>
-                      <Briefcase className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Careers</span>
-                    </Button>
-
-
-
-                    <Button variant={isActive('/agents') ? 'default' : 'ghost'} className="w-full justify-start py-3 px-3" onClick={() => navigate('/agents')}>
-                      <Users className="h-5 w-5 text-gray-700 mr-3" />
-                      <span className="text-sm text-gray-800">Agents</span>
-                    </Button>
-                  </>
-                ) : (
-                  // Dynamic Menu for Admins based on permissions
-                  <>
-                    {ADMIN_MODULES.filter(module =>
-                      accessibleModules.includes(module.id) || accessibleModules.includes('*')
-                    ).map(module => {
-                      const Icon = module.icon;
-                      return (
-                        <Button
-                          key={module.id}
-                          variant={isActive(module.path) ? 'default' : 'ghost'}
-                          className="w-full justify-start py-3 px-3"
-                          onClick={() => navigate(module.path)}
-                        >
-                          <Icon className="h-5 w-5 text-gray-700 mr-3" />
-                          <span className="text-sm text-gray-800">{module.label}</span>
-                        </Button>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
-
-              <div className="mt-8 border-t pt-6">
-                <div className="flex items-center gap-3 px-3 py-2 text-sm text-gray-600 mb-2">
-                  <div className="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center">
-                    <span className="text-xs font-medium uppercase">{currentAgent?.name?.substring(0, 2) || user?.email?.substring(0, 2) || 'AD'}</span>
-                  </div>
-                  <div className="flex-1 overflow-hidden">
-                    <p className="font-medium text-gray-900 truncate">{currentAgent?.name || 'Admin'}</p>
-                    <p className="text-xs text-gray-500 truncate">{currentAgent?.role || 'Administrator'}</p>
-                  </div>
-                </div>
-                <Button variant="destructive" className="w-full justify-start md:w-auto" onClick={async () => { await (await import('@/lib/firebase')).signOutUser(); navigate('/login'); }}>
-                  <LogOut className="h-4 w-4 mr-2" />
-                  Logout
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="lg:col-span-3">
-          {children}
-        </div>
+        ))}
       </div>
 
-      {/* Footer */}
-      <footer className="mt-2 pt-2 border-t border-gray-100 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-gray-500">
-        <p>&copy; {new Date().getFullYear()} H-Tech Digital. All rights reserved.</p>
-        <p>Managed by H-Tech Solutions</p>
-      </footer>
+      <div className="border-t border-sidebar-border p-3 space-y-2">
+        <div
+          className={cn(
+            'flex items-center gap-2.5 rounded-md px-2 py-1.5',
+            isCollapsed && 'justify-center px-0'
+          )}
+        >
+          <Avatar size="sm">
+            <AvatarFallback>{initials}</AvatarFallback>
+          </Avatar>
+          {!isCollapsed && (
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-foreground">{displayName}</p>
+              <p className="truncate text-[11px] capitalize text-muted-foreground">{displayRole}</p>
+            </div>
+          )}
+        </div>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => void handleLogout()}
+          className={cn(
+            'w-full text-destructive hover:bg-destructive/10 hover:text-destructive',
+            isCollapsed ? 'justify-center px-2' : 'justify-start'
+          )}
+          aria-label="Logout"
+        >
+          <LogOut className="h-4 w-4 shrink-0" />
+          {!isCollapsed && <span>Logout</span>}
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-background text-foreground">
+      {/* Desktop Sidebar */}
+      <aside
+        className={cn(
+          'hidden lg:flex lg:flex-col lg:shrink-0 border-r border-sidebar-border bg-sidebar transition-[width] duration-200 sticky top-0 h-screen',
+          collapsed ? 'w-[4.5rem]' : 'w-64'
+        )}
+      >
+        {/* Brand Header inside Sidebar */}
+        <div className="flex h-[3.75rem] items-center justify-between border-b border-sidebar-border px-3">
+          <a
+            href={companySettings.website || '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(
+              'flex items-center gap-2.5 min-w-0 hover:opacity-85 transition-opacity',
+              collapsed && 'mx-auto'
+            )}
+          >
+            {companySettings.companyLogo ? (
+              <img
+                src={companySettings.companyLogo}
+                alt={companySettings.companyName || 'Company Logo'}
+                className="h-8 w-8 shrink-0 rounded-md object-contain"
+              />
+            ) : (
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-xs">
+                <Briefcase className="h-4 w-4" aria-hidden="true" />
+              </div>
+            )}
+            {!collapsed && (
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold leading-tight text-foreground">
+                  {companySettings.companyName || 'Aghaniya'}
+                </p>
+                <p className="truncate text-[11px] text-muted-foreground">Admin Portal</p>
+              </div>
+            )}
+          </a>
+
+          {!collapsed && (
+            <IconButton
+              aria-label="Collapse sidebar"
+              size="sm"
+              onClick={toggleSidebarCollapsed}
+              className="text-muted-foreground"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </IconButton>
+          )}
+        </div>
+
+        {collapsed && (
+          <div className="flex justify-center border-b border-sidebar-border py-2">
+            <IconButton
+              aria-label="Expand sidebar"
+              size="sm"
+              onClick={toggleSidebarCollapsed}
+              className="text-muted-foreground"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </IconButton>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-hidden">{renderNavContent(collapsed)}</div>
+      </aside>
+
+      {/* Mobile Navigation Drawer */}
+      <Drawer open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <DrawerContent side="left" className="p-0 bg-sidebar text-sidebar-foreground">
+          <DrawerHeader className="px-4 py-3.5">
+            <DrawerTitle className="flex items-center gap-2.5 text-base">
+              {companySettings.companyLogo ? (
+                <img
+                  src={companySettings.companyLogo}
+                  alt={companySettings.companyName || 'Logo'}
+                  className="h-7 w-7 rounded object-contain"
+                />
+              ) : (
+                <div className="flex h-7 w-7 items-center justify-center rounded bg-primary text-primary-foreground">
+                  <Briefcase className="h-4 w-4" />
+                </div>
+              )}
+              <span>{companySettings.companyName || 'Aghaniya'}</span>
+            </DrawerTitle>
+          </DrawerHeader>
+          <div className="flex-1 overflow-hidden">{renderNavContent(false)}</div>
+        </DrawerContent>
+      </Drawer>
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 flex h-[3.75rem] items-center justify-between gap-4 border-b border-border bg-card/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-card/80 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <IconButton
+              aria-label="Open navigation menu"
+              variant="outline"
+              size="sm"
+              className="lg:hidden shrink-0"
+              onClick={() => setMobileMenuOpen(true)}
+            >
+              <Menu className="h-4 w-4" />
+            </IconButton>
+
+            <div className="flex items-center gap-2 min-w-0 text-sm">
+              {routeInfo.group && (
+                <>
+                  <span className="hidden sm:inline text-muted-foreground">{routeInfo.group}</span>
+                  <span className="hidden sm:inline text-muted-foreground/60">/</span>
+                </>
+              )}
+              <span className="truncate font-medium text-foreground">{routeInfo.title}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Badge variant="outline" className="hidden md:inline-flex capitalize font-normal">
+              {displayRole}
+            </Badge>
+
+            <Tooltip content={resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} side="bottom">
+              <IconButton
+                aria-label={resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                variant="outline"
+                size="sm"
+                onClick={toggleTheme}
+              >
+                {resolvedTheme === 'dark' ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+              </IconButton>
+            </Tooltip>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="sm" className="gap-2 pl-1.5 pr-2">
+                  <Avatar size="sm">
+                    <AvatarFallback>{initials}</AvatarFallback>
+                  </Avatar>
+                  <span className="hidden sm:inline max-w-[10rem] truncate text-sm font-medium">
+                    {displayName}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-foreground truncate">{displayName}</p>
+                    {displayEmail && (
+                      <p className="text-xs font-normal text-muted-foreground truncate">{displayEmail}</p>
+                    )}
+                  </div>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => navigate('/dashboard')}>
+                  <Briefcase className="h-4 w-4 text-muted-foreground" />
+                  Dashboard
+                </DropdownMenuItem>
+                {(accessibleModules.includes('user_profile') || accessibleModules.includes('*')) && (
+                  <DropdownMenuItem onClick={() => navigate('/user-profile')}>
+                    <UserIcon className="h-4 w-4 text-muted-foreground" />
+                    User Profile
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => void handleLogout()}
+                  className="text-destructive focus:text-destructive"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Logout
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </header>
+
+        {/* Page Content */}
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {children}
+        </main>
+
+        {/* Footer */}
+        <footer className="border-t border-border bg-card/50 px-4 py-3 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 text-xs text-muted-foreground sm:flex-row">
+            <p>&copy; {new Date().getFullYear()} {companySettings.companyName || 'Aghaniya'}. Managed by H-Tech Solutions.</p>
+            <a
+              href="https://htechdigital.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium text-foreground/80 hover:bg-accent transition-colors"
+            >
+              <Zap className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+              Powered by H-Tech Digital
+            </a>
+          </div>
+        </footer>
+      </div>
     </div>
   );
 };

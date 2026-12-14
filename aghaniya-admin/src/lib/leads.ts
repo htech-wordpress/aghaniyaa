@@ -1,6 +1,6 @@
-import { getDatabaseInstance } from './firebase';
+import { getDatabaseInstance, getStorageInstance } from './firebase';
 import * as XLSX from 'xlsx';
-import type { Lead, LeadCategory } from './storage';
+import type { ExistingLoanItem, Lead, LeadCategory, LeadData, LeadDocument, PipelineEntry } from './storage';
 import {
   ref,
   push,
@@ -13,13 +13,10 @@ import {
   orderByChild,
   equalTo,
   onValue,
-  off
+  off,
 } from 'firebase/database';
 import { getAuth } from 'firebase/auth';
-import { getStorageInstance } from './firebase';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-
-// Realtime DB-backed leads helpers. These functions gracefully throw if DB is not initialized.
 
 function ensureDatabase() {
   const db = getDatabaseInstance();
@@ -27,11 +24,47 @@ function ensureDatabase() {
   return db;
 }
 
-export async function saveLeadAsync(category: LeadCategory, data: Record<string, any>): Promise<Lead> {
+export interface AgentAssignmentTarget {
+  id: string;
+  agentId: string;
+  name: string;
+  email: string;
+}
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val !== undefined) {
+      cleaned[key] = val;
+    }
+  }
+  return cleaned;
+}
+
+export async function saveLeadAsync(
+  category: LeadCategory,
+  data: LeadData,
+  assignment?: { assignedTo?: string; assignedToAgentId?: string }
+): Promise<Lead> {
   const db = ensureDatabase();
   const timestamp = new Date().toISOString();
-  // Ensure timestamp is in data too as we might order by it inside data or root
-  const payload = { category, data, timestamp };
+  const resolvedAssignedTo = assignment?.assignedTo ?? data.assignedTo;
+  const resolvedAssignedToAgentId = assignment?.assignedToAgentId ?? data.assignedToAgentId;
+
+  const cleanData = stripUndefined(data as Record<string, unknown>) as LeadData;
+  const payload: Record<string, unknown> = {
+    category,
+    data: cleanData,
+    timestamp,
+    createdAt: timestamp,
+  };
+
+  if (resolvedAssignedTo) {
+    payload.assignedTo = resolvedAssignedTo;
+  }
+  if (resolvedAssignedToAgentId) {
+    payload.assignedToAgentId = resolvedAssignedToAgentId;
+  }
 
   const leadsRef = ref(db, 'leads');
   const newLeadRef = push(leadsRef);
@@ -41,7 +74,9 @@ export async function saveLeadAsync(category: LeadCategory, data: Record<string,
     id: newLeadRef.key as string,
     category,
     timestamp,
-    data,
+    ...(resolvedAssignedTo ? { assignedTo: resolvedAssignedTo } : {}),
+    ...(resolvedAssignedToAgentId ? { assignedToAgentId: resolvedAssignedToAgentId } : {}),
+    data: cleanData,
   };
 }
 
@@ -49,16 +84,76 @@ export async function updateLeadAsync(updated: Lead): Promise<boolean> {
   const db = ensureDatabase();
   const leadsRef = ref(db, `leads/${updated.id}`);
 
-  // Check if exists
   const snap = await get(leadsRef);
   if (!snap.exists()) return false;
 
+  const resolvedAssignedTo = updated.assignedTo ?? updated.data?.assignedTo ?? null;
+  const resolvedAssignedToAgentId = updated.assignedToAgentId ?? updated.data?.assignedToAgentId ?? null;
+
   await update(leadsRef, {
     category: updated.category,
-    data: updated.data,
-    timestamp: updated.timestamp
+    data: stripUndefined(updated.data as Record<string, unknown>),
+    timestamp: updated.timestamp,
+    assignedTo: resolvedAssignedTo || null,
+    assignedToAgentId: resolvedAssignedToAgentId || null,
   });
   return true;
+}
+
+export async function assignLeadsToAgentAsync(
+  leadIds: string[],
+  agent: AgentAssignmentTarget | null
+): Promise<number> {
+  if (!leadIds.length) return 0;
+  const db = ensureDatabase();
+  const now = new Date().toISOString();
+  const actor = getAuth().currentUser?.email || 'Admin';
+  let updatedCount = 0;
+
+  for (const leadId of leadIds) {
+    const leadRef = ref(db, `leads/${leadId}`);
+    const snap = await get(leadRef);
+    if (!snap.exists()) continue;
+
+    const raw = snap.val() as { data?: LeadData; pipeline?: PipelineEntry[] };
+    const existingData: LeadData = raw.data || {};
+    const currentStatus = existingData.status || 'New';
+    const existingPipeline = Array.isArray(existingData.pipeline) ? existingData.pipeline : [];
+
+    const comment = agent
+      ? `Lead assigned to ${agent.name} (${agent.agentId || agent.email})`
+      : 'Lead unassigned back to shared pool';
+
+    const nextData: Record<string, unknown> = stripUndefined({
+      ...existingData,
+      assignedTo: agent ? agent.id : null,
+      assignedToAgentId: agent ? agent.agentId : null,
+      assignedToName: agent ? agent.name : null,
+      assignedToEmail: agent ? agent.email : null,
+      assignedAt: agent ? now : null,
+      assignedBy: actor,
+      updatedBy: actor,
+      lastUpdated: now,
+      pipeline: [
+        ...existingPipeline,
+        {
+          status: currentStatus,
+          date: now,
+          comment,
+          updatedBy: actor,
+        },
+      ],
+    });
+
+    await update(leadRef, {
+      assignedTo: agent ? agent.id : null,
+      assignedToAgentId: agent ? agent.agentId : null,
+      data: nextData,
+    });
+    updatedCount++;
+  }
+
+  return updatedCount;
 }
 
 export async function deleteLeadAsync(leadId: string): Promise<boolean> {
@@ -70,24 +165,44 @@ export async function deleteLeadAsync(leadId: string): Promise<boolean> {
   return true;
 }
 
+type RawLeadSnapshot = {
+  category: LeadCategory;
+  timestamp: string;
+  createdAt?: string;
+  assignedTo?: string;
+  assignedToAgentId?: string;
+  data: LeadData;
+};
+
+function mapLeadSnapshot(id: string, d: RawLeadSnapshot): Lead {
+  const assignedTo = d.assignedTo ?? d.data?.assignedTo;
+  const assignedToAgentId = d.assignedToAgentId ?? d.data?.assignedToAgentId;
+  return {
+    id,
+    category: d.category,
+    timestamp: d.timestamp || d.createdAt || new Date().toISOString(),
+    ...(assignedTo ? { assignedTo } : {}),
+    ...(assignedToAgentId ? { assignedToAgentId } : {}),
+    data: d.data || {},
+  };
+}
+
 export async function getLeadAsync(leadId: string): Promise<Lead | null> {
   const db = ensureDatabase();
   const snap = await get(child(ref(db), `leads/${leadId}`));
   if (!snap.exists()) return null;
-  const d = snap.val();
-  return { id: snap.key!, category: d.category, timestamp: d.timestamp, data: d.data };
+  const d = snap.val() as RawLeadSnapshot;
+  return mapLeadSnapshot(snap.key!, d);
 }
 
 export async function getAllLeadsAsync(): Promise<Lead[]> {
   const db = ensureDatabase();
-  // Realtime DB order is ascending. We want descending. We'll reverse in memory.
-  // Note: orderByChild works on immediate children properties.
   const q = query(ref(db, 'leads'), orderByChild('timestamp'));
   const snap = await get(q);
   const leads: Lead[] = [];
   snap.forEach((childSnap) => {
-    const d = childSnap.val();
-    leads.push({ id: childSnap.key!, category: d.category, timestamp: d.timestamp, data: d.data });
+    const d = childSnap.val() as RawLeadSnapshot;
+    leads.push(mapLeadSnapshot(childSnap.key!, d));
   });
   return leads.reverse();
 }
@@ -98,10 +213,9 @@ export async function getLeadsByCategoryAsync(category: LeadCategory): Promise<L
   const snap = await get(q);
   const leads: Lead[] = [];
   snap.forEach((childSnap) => {
-    const d = childSnap.val();
-    leads.push({ id: childSnap.key!, category: d.category, timestamp: d.timestamp, data: d.data });
+    const d = childSnap.val() as RawLeadSnapshot;
+    leads.push(mapLeadSnapshot(childSnap.key!, d));
   });
-  // Sort by timestamp descending in memory since we already used order by category
   return leads.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 }
 
@@ -109,44 +223,42 @@ export function subscribeToLeads(callback: (leads: Lead[]) => void, category?: L
   const db = ensureDatabase();
   const leadsRef = ref(db, 'leads');
 
-  let q;
-  if (category) {
-    q = query(leadsRef, orderByChild('category'), equalTo(category));
-  } else {
-    q = query(leadsRef, orderByChild('timestamp'));
-  }
+  const q = category
+    ? query(leadsRef, orderByChild('category'), equalTo(category))
+    : query(leadsRef, orderByChild('timestamp'));
 
-  const listener = onValue(q, (snapshot) => {
-    const leads: Lead[] = [];
-    snapshot.forEach((childSnap) => {
-      const d = childSnap.val();
-      leads.push({ id: childSnap.key!, category: d.category, timestamp: d.timestamp, data: d.data });
-    });
+  const listener = onValue(
+    q,
+    (snapshot) => {
+      const leads: Lead[] = [];
+      snapshot.forEach((childSnap) => {
+        const d = childSnap.val() as RawLeadSnapshot;
+        leads.push(mapLeadSnapshot(childSnap.key!, d));
+      });
 
-    // Reverse/Sort for descending timestamp
-    if (category) {
-      leads.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-    } else {
-      leads.reverse();
+      if (category) {
+        leads.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      } else {
+        leads.reverse();
+      }
+
+      callback(leads);
+    },
+    (error) => {
+      console.error('subscribeToLeads error', error);
+      callback([]);
     }
-
-    callback(leads);
-  }, (error) => {
-    console.error('subscribeToLeads error', error);
-    callback([]);
-  });
+  );
 
   return () => off(q, 'value', listener);
 }
 
-// Migrate localStorage leads into Realtime DB.
 export async function migrateLocalLeadsToFirestore(): Promise<{ migrated: number; skipped: number }> {
-  // Keeping function name for compatibility, but moving to Realtime DB
   const db = ensureDatabase();
   const STORAGE_KEY = 'aghaniya_leads';
   const stored = localStorage.getItem(STORAGE_KEY);
   if (!stored) return { migrated: 0, skipped: 0 };
-  const localLeads: Lead[] = JSON.parse(stored);
+  const localLeads: Lead[] = JSON.parse(stored) as Lead[];
   let migrated = 0;
   let skipped = 0;
 
@@ -166,23 +278,24 @@ export async function migrateLocalLeadsToFirestore(): Promise<{ migrated: number
 export function exportLeadsToCSV(leads: Lead[]): string {
   if (!leads.length) return '';
   const headers = [
-    'ID', 'Category', 'Date', 'Status', 'Updated By', 'Last Updated',
+    'ID', 'Category', 'Date', 'Status', 'Assigned Agent', 'Assigned Agent ID', 'Updated By', 'Last Updated',
     'Full Name', 'Email', 'Mobile', 'Source', 'Message',
     'Loan Type', 'Amount', 'Reason',
     'Employment Type', 'Monthly Income',
     'Street Address', 'City', 'State', 'Zip Code',
     'Bank Name', 'Account Holder', 'Account Number', 'IFSC',
-    'Existing Loans'
+    'Existing Loans',
   ];
 
-  const rows = leads.map(l => {
+  const rows = leads.map((l) => {
     const d = l.data || {};
 
-    // Format existing loans
     let loansStr = '';
     if (d.existingLoans) {
       if (Array.isArray(d.existingLoans)) {
-        loansStr = d.existingLoans.map((loan: any) => `${loan.bank || 'Unknown'}: ${loan.amount || 0} (EMI: ${loan.emi || 0})`).join(' | ');
+        loansStr = d.existingLoans
+          .map((loan: ExistingLoanItem) => `${loan.bank || 'Unknown'}: ${loan.amount || 0} (EMI: ${loan.emi || 0})`)
+          .join(' | ');
       } else if (typeof d.existingLoans === 'string') {
         loansStr = d.existingLoans;
       }
@@ -193,33 +306,34 @@ export function exportLeadsToCSV(leads: Lead[]): string {
       l.category,
       new Date(l.timestamp).toLocaleDateString(),
       d.status || 'New',
+      `"${String(d.assignedToName || d.assignedToEmail || '').replace(/"/g, '""')}"`,
+      l.assignedToAgentId || d.assignedToAgentId || '',
       d.updatedBy || '',
       d.lastUpdated ? new Date(d.lastUpdated).toLocaleString() : '',
-      `"${(d.fullName || d.name || '').replace(/"/g, '""')}"`,
+      `"${String(d.fullName || d.name || '').replace(/"/g, '""')}"`,
       d.email || '',
       d.mobile || '',
       d.source || '',
-      `"${(d.message || '').replace(/"/g, '""')}"`,
+      `"${String(d.message || '').replace(/"/g, '""')}"`,
       d.loanType || '',
       d.amount || d.loanAmount || '',
-      `"${(d.reason || '').replace(/"/g, '""')}"`,
+      `"${String(d.reason || '').replace(/"/g, '""')}"`,
       d.employmentType || '',
       d.monthlyIncome || '',
-      `"${(d.address || '').replace(/"/g, '""')}"`,
+      `"${String(d.address || '').replace(/"/g, '""')}"`,
       d.city || '',
       d.state || '',
       d.zipCode || '',
       d.bankName || '',
       d.accountHolder || '',
-      `'${d.accountNumber || ''}`, // Prepend ' to force string in Excel for acc nos
+      `'${d.accountNumber || ''}`,
       d.ifsc || '',
-      `"${loansStr.replace(/"/g, '""')}"`
+      `"${loansStr.replace(/"/g, '""')}"`,
     ].join(',');
   });
   return [headers.join(','), ...rows].join('\n');
 }
 
-// Helper to parse a CSV line respecting quotes
 function parseCSVLine(text: string): string[] {
   const result: string[] = [];
   let cur = '';
@@ -237,15 +351,13 @@ function parseCSVLine(text: string): string[] {
       } else {
         cur += char;
       }
+    } else if (char === '"') {
+      inQuote = true;
+    } else if (char === ',') {
+      result.push(cur);
+      cur = '';
     } else {
-      if (char === '"') {
-        inQuote = true;
-      } else if (char === ',') {
-        result.push(cur);
-        cur = '';
-      } else {
-        cur += char;
-      }
+      cur += char;
     }
   }
   result.push(cur);
@@ -253,39 +365,30 @@ function parseCSVLine(text: string): string[] {
 }
 
 export async function importLeadsFromCSV(csvText: string): Promise<number> {
-  const lines = csvText.split(/\r?\n/).filter(line => line.trim().length > 0);
-  if (lines.length < 2) return 0; // Header only or empty
+  const lines = csvText.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  if (lines.length < 2) return 0;
 
-  const headers = parseCSVLine(lines[0]).map(h => h.toLowerCase().trim().replace(/['"]/g, ''));
-
-  // Map headers to data keys
+  const headers = parseCSVLine(lines[0]).map((h) => h.toLowerCase().trim().replace(/['"]/g, ''));
   const map: Record<string, number> = {};
 
-  // Helper to find index of best matching header
   const findIndex = (keywords: string[], antiKeywords: string[] = []) => {
-    // 1. Exact match (trimmed, lowercase)
-    const idx = headers.findIndex(h => keywords.includes(h));
+    const idx = headers.findIndex((h) => keywords.includes(h));
     if (idx !== -1) return idx;
-
-    // 2. Contains match
-    return headers.findIndex(h =>
-      keywords.some(k => h.includes(k)) &&
-      !antiKeywords.some(ak => h.includes(ak))
+    return headers.findIndex(
+      (h) => keywords.some((k) => h.includes(k)) && !antiKeywords.some((ak) => h.includes(ak))
     );
   };
 
   map['category'] = findIndex(['category', 'type', 'product']);
   map['fullName'] = findIndex(['name', 'customer', 'full name', 'contact person']);
   map['email'] = findIndex(['email', 'mail']);
-  map['mobile'] = findIndex(['mobile', 'phone', 'contact no', 'contact number', 'cell'], ['contact person']); // Avoid "Contact Person" mapping to mobile
+  map['mobile'] = findIndex(['mobile', 'phone', 'contact no', 'contact number', 'cell'], ['contact person']);
   map['city'] = findIndex(['city', 'location']);
   map['state'] = findIndex(['state', 'region']);
   map['message'] = findIndex(['message', 'comment', 'query']);
   map['source'] = findIndex(['source', 'referrer']);
   map['loanType'] = findIndex(['loan type', 'loan_type']);
   map['amount'] = findIndex(['amount', 'loan amount', 'value']);
-
-  // Extended fields
   map['reason'] = findIndex(['reason', 'purpose']);
   map['employmentType'] = findIndex(['employment type', 'employment']);
   map['monthlyIncome'] = findIndex(['monthly income', 'income', 'salary']);
@@ -295,35 +398,42 @@ export async function importLeadsFromCSV(csvText: string): Promise<number> {
   map['accountHolder'] = findIndex(['account holder', 'holder name']);
   map['accountNumber'] = findIndex(['account number', 'account no']);
   map['ifsc'] = findIndex(['ifsc', 'ifsc code']);
-  map['existingLoans'] = findIndex(['existing loans', 'current loans']); // Will be stored as string or parsed if JSON
+  map['existingLoans'] = findIndex(['existing loans', 'current loans']);
+
+  const validCategories: LeadCategory[] = [
+    'home-loan',
+    'personal-loan',
+    'business-loan',
+    'education-loan',
+    'car-loan',
+    'gold-loan',
+    'loan-against-property',
+    'credit-card',
+    'contact',
+    'careers',
+  ];
 
   let imported = 0;
-  // Use a batch or sequential approach. Sequential for now to avoid specific Firestore rate limits if any on Write.
   for (let i = 1; i < lines.length; i++) {
     const parts = parseCSVLine(lines[i]);
-    if (parts.length < 2) continue; // Skip empty/malformed rows
+    if (parts.length < 2) continue;
 
-    // Helper to get value safely
-    const getVal = (key: string) => (map[key] !== undefined && map[key] !== -1 && parts[map[key]]) ? parts[map[key]].trim() : '';
+    const getVal = (key: string) =>
+      map[key] !== undefined && map[key] !== -1 && parts[map[key]] ? parts[map[key]].trim() : '';
 
-    // Determine category: Priority: CSV column -> 'contact' default
     const categoryRaw = getVal('category').toLowerCase();
-    // Validate category or fallback
-    const validCategories: LeadCategory[] = ['home-loan', 'personal-loan', 'business-loan', 'education-loan', 'car-loan', 'gold-loan', 'loan-against-property', 'credit-card', 'cibil-check', 'contact', 'careers'];
-
-    // Attempt to normalize category from string (e.g. "Home Loan" -> "home-loan")
     let category: LeadCategory = 'contact';
-    if (validCategories.includes(categoryRaw as any)) {
+    if (validCategories.includes(categoryRaw as LeadCategory)) {
       category = categoryRaw as LeadCategory;
     } else {
-      const normalized = categoryRaw.replace(/\s+/g, '-');
-      if (validCategories.includes(normalized as any)) category = normalized as LeadCategory;
+      const normalized = categoryRaw.replace(/\s+/g, '-') as LeadCategory;
+      if (validCategories.includes(normalized)) category = normalized;
     }
 
     const auth = getAuth();
     const currentUser = auth.currentUser?.email || 'Import Tool';
 
-    const data: Record<string, any> = {
+    const data: LeadData = {
       fullName: getVal('fullName'),
       email: getVal('email'),
       mobile: getVal('mobile'),
@@ -341,16 +451,22 @@ export async function importLeadsFromCSV(csvText: string): Promise<number> {
       accountHolder: getVal('accountHolder'),
       accountNumber: getVal('accountNumber'),
       ifsc: getVal('ifsc'),
-      existingLoans: getVal('existingLoans'), // Basic string import for now
+      existingLoans: getVal('existingLoans'),
       source: getVal('source') || 'manual-import',
       status: 'New',
       importedAt: new Date().toISOString(),
       updatedBy: currentUser,
       lastUpdated: new Date().toISOString(),
-      pipeline: [{ status: 'New', date: new Date().toISOString(), comment: 'Lead imported via CSV/Excel', updatedBy: currentUser }]
+      pipeline: [
+        {
+          status: 'New',
+          date: new Date().toISOString(),
+          comment: 'Lead imported via CSV/Excel',
+          updatedBy: currentUser,
+        },
+      ],
     };
 
-    // Only save if we have at least a name or email or mobile
     if (data.fullName || data.email || data.mobile) {
       try {
         await saveLeadAsync(category, data);
@@ -368,7 +484,6 @@ export async function importLeadsFromExcel(buffer: ArrayBuffer): Promise<number>
     const wb = XLSX.read(buffer, { type: 'array' });
     const firstSheetName = wb.SheetNames[0];
     const ws = wb.Sheets[firstSheetName];
-    // Convert to CSV to reuse robust CSV parsing logic (headers map, etc)
     const csv = XLSX.utils.sheet_to_csv(ws);
     return await importLeadsFromCSV(csv);
   } catch (e) {
@@ -393,86 +508,36 @@ export async function uploadLeadDocument(leadId: string, file: File): Promise<st
   return await getDownloadURL(sRef);
 }
 
-export async function addDocumentToLeadAsync(leadId: string, docData: { name: string; url: string; type: string }) {
+export async function addDocumentToLeadAsync(
+  leadId: string,
+  docData: { name: string; url: string; type: string }
+): Promise<LeadDocument> {
   const db = ensureDatabase();
   const leadRef = ref(db, `leads/${leadId}`);
   const auth = getAuth();
   const userEmail = auth.currentUser?.email || 'Unknown';
 
-  const newDoc = {
+  const newDoc: LeadDocument = {
     id: Date.now().toString(),
     ...docData,
     uploadedAt: new Date().toISOString(),
-    uploadedBy: userEmail
+    uploadedBy: userEmail,
   };
-
-  // Need to get current data to array push to 'data.documents'
-  // Alternatively, we can assume data.documents is a list.
-  // In Realtime DB, arrays are just numerical keys. 
-  // Safest way: push to a sub-node 'data/documents'.
-
-  // Note: The previous Firestore structure stored it in `data.documents` array.
-  // We can use a transaction or simple fetch-update.
-  // Let's use fetch-update for simplicity as collision risk is low here.
 
   const docRef = child(leadRef, 'data/documents');
   const snapshot = await get(docRef);
 
-  let currentDocs: any[] = [];
+  let currentDocs: LeadDocument[] = [];
   if (snapshot.exists()) {
-    currentDocs = snapshot.val();
-    if (!Array.isArray(currentDocs)) currentDocs = Object.values(currentDocs);
+    const raw = snapshot.val() as LeadDocument[] | Record<string, LeadDocument>;
+    currentDocs = Array.isArray(raw) ? raw : Object.values(raw);
   }
 
   currentDocs.push(newDoc);
 
   await update(child(leadRef, 'data'), {
-    documents: currentDocs
+    documents: currentDocs,
   });
 
   return newDoc;
-}
-
-export async function seedDummyDataAsync(): Promise<void> {
-  const dummyLeads: any[] = [];
-
-  // Home Loan leads (3)
-  const homeLoanData = [
-    { fullName: 'Rajesh Kumar', email: 'rajesh.kumar@email.com', mobile: '9876543210', city: 'Mumbai', state: 'Maharashtra', loanAmount: '5000000', employmentType: 'salaried', monthlyIncome: '150000', message: 'Need loan for new home in Mumbai' },
-    { fullName: 'Priya Sharma', email: 'priya.sharma@email.com', mobile: '9876543211', city: 'Delhi', state: 'Delhi', loanAmount: '3500000', employmentType: 'self-employed', monthlyIncome: '200000', message: 'Looking for home loan with flexible EMI' },
-    { fullName: 'Amit Patel', email: 'amit.patel@email.com', mobile: '9876543212', city: 'Bangalore', state: 'Karnataka', loanAmount: '6000000', employmentType: 'business', monthlyIncome: '300000', message: 'Want to purchase 3BHK apartment' },
-  ];
-  homeLoanData.forEach((data) => {
-    dummyLeads.push({
-      category: 'home-loan' as LeadCategory,
-      data: { ...data, loanType: 'Home Loan' },
-    });
-  });
-
-  // Personal Loan leads (2)
-  const personalLoanData = [
-    { fullName: 'Sneha Reddy', email: 'sneha.reddy@email.com', mobile: '9876543213', city: 'Hyderabad', state: 'Telangana', loanAmount: '500000', employmentType: 'salaried', monthlyIncome: '80000', message: 'Need urgent personal loan for medical expenses' },
-    { fullName: 'Vikram Singh', email: 'vikram.singh@email.com', mobile: '9876543214', city: 'Pune', state: 'Maharashtra', loanAmount: '300000', employmentType: 'salaried', monthlyIncome: '60000', message: 'Wedding expenses' },
-  ];
-  personalLoanData.forEach((data) => {
-    dummyLeads.push({
-      category: 'personal-loan' as LeadCategory,
-      data: { ...data, loanType: 'Personal Loan' },
-    });
-  });
-
-  // Credit Card leads (2)
-  const creditCardData = [
-    { fullName: 'Neha Kapoor', email: 'neha.kapoor@email.com', mobile: '9876543226', city: 'Mumbai', state: 'Maharashtra', monthlyIncome: '120000', employmentType: 'salaried', selectedCard: 'Premium Rewards Card', selectedCardIssuer: 'HDFC Bank' },
-    { fullName: 'Karan Shah', email: 'karan.shah@email.com', mobile: '9876543227', city: 'Vadodara', state: 'Gujarat', monthlyIncome: '150000', employmentType: 'business', selectedCard: 'Cashback Plus Card', selectedCardIssuer: 'ICICI Bank' },
-  ];
-  creditCardData.forEach((data) => {
-    dummyLeads.push({
-      category: 'credit-card' as LeadCategory,
-      data,
-    });
-  });
-
-  // Execute saves in parallel
-  await Promise.all(dummyLeads.map(l => saveLeadAsync(l.category, l.data)));
 }

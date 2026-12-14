@@ -1,278 +1,366 @@
 import { useEffect, useState } from 'react';
 import { AdminLayout } from '@/components/admin/AdminLayout';
-import { Button } from '@/components/ui/button';
-import { Card, CardHeader, CardContent } from '@/components/ui/card';
-import { Plus, Pencil, Trash2, MapPin, Phone, CheckCircle, XCircle } from 'lucide-react';
 import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogFooter,
-} from '@/components/ui/dialog';
+  ConfirmationDialog,
+  EmptyState,
+  FormActions,
+  FormField,
+  PageContainer,
+  PageHeader,
+  SkeletonLoader,
+  StatusBadge,
+} from '@/components/shared';
 import {
-    saveBranchAsync,
-    updateBranchAsync,
-    deleteBranchAsync,
-    subscribeToBranches,
-    type Branch
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  IconButton,
+  Input,
+  NativeSelect,
+  Textarea,
+} from '@/components/ui';
+import { useToast } from '@/hooks/useToast';
+import {
+  deleteBranchAsync,
+  saveBranchAsync,
+  subscribeToBranches,
+  updateBranchAsync,
+  type Branch,
 } from '@/lib/branches';
+import { CheckCircle, ExternalLink, MapPin, Pencil, Phone, Plus, Trash2, XCircle } from 'lucide-react';
 
 export function AdminBranches() {
-    const [branches, setBranches] = useState<Branch[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [isDialogOpen, setIsDialogOpen] = useState(false);
-    const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
+  const toast = useToast();
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Branch | null>(null);
 
-    // Form State
-    const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState({
+    name: '',
+    address: '',
+    city: '',
+    state: '',
+    phone: '',
+    mapLink: '',
+    status: 'active' as 'active' | 'inactive',
+  });
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const unsubscribe = subscribeToBranches((data) => {
+      setBranches(data);
+      setLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleOpenDialog = (branch?: Branch) => {
+    setFormErrors({});
+    if (branch) {
+      setEditingBranch(branch);
+      setFormData({
+        name: branch.name,
+        address: branch.address,
+        city: branch.city,
+        state: branch.state,
+        phone: branch.phone,
+        mapLink: branch.mapLink,
+        status: branch.status,
+      });
+    } else {
+      setEditingBranch(null);
+      setFormData({
         name: '',
         address: '',
         city: '',
         state: '',
         phone: '',
         mapLink: '',
-        status: 'active' as 'active' | 'inactive'
-    });
+        status: 'active',
+      });
+    }
+    setIsDialogOpen(true);
+  };
 
-    useEffect(() => {
-        const unsubscribe = subscribeToBranches((data) => {
-            setBranches(data);
-            setLoading(false);
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    try {
+      await deleteBranchAsync(deleteTarget.id);
+      toast.success('Branch deleted');
+      setDeleteTarget(null);
+    } catch {
+      toast.error('Failed to delete branch');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!formData.name.trim()) errs.name = 'Branch name is required';
+    if (!formData.city.trim()) errs.city = 'City is required';
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSaving(true);
+    try {
+      if (editingBranch) {
+        await updateBranchAsync({
+          id: editingBranch.id,
+          createdAt: editingBranch.createdAt,
+          ...formData,
         });
-        return () => unsubscribe();
-    }, []);
+        toast.success('Branch updated');
+      } else {
+        await saveBranchAsync(formData);
+        toast.success('Branch created');
+      }
+      setIsDialogOpen(false);
+    } catch (error) {
+      console.error('Error saving branch:', error);
+      toast.error('Failed to save branch');
+    } finally {
+      setSaving(false);
+    }
+  };
 
-    const handleOpenDialog = (branch?: Branch) => {
-        if (branch) {
-            setEditingBranch(branch);
-            setFormData({
-                name: branch.name,
-                address: branch.address,
-                city: branch.city,
-                state: branch.state,
-                phone: branch.phone,
-                mapLink: branch.mapLink,
-                status: branch.status
-            });
-        } else {
-            setEditingBranch(null);
-            setFormData({
-                name: '',
-                address: '',
-                city: '',
-                state: '',
-                phone: '',
-                mapLink: '',
-                status: 'active'
-            });
-        }
-        setIsDialogOpen(true);
-    };
+  const toggleStatus = async (branch: Branch) => {
+    const newStatus = branch.status === 'active' ? 'inactive' : 'active';
+    try {
+      await updateBranchAsync({ ...branch, status: newStatus });
+      toast.success(`Branch marked ${newStatus}`);
+    } catch {
+      toast.error('Failed to update branch status');
+    }
+  };
 
-    const handleDelete = async (id: string) => {
-        if (window.confirm('Are you sure you want to delete this branch?')) {
-            await deleteBranchAsync(id);
-        }
-    };
+  return (
+    <AdminLayout>
+      <PageContainer>
+        <PageHeader
+          title="Branch Management"
+          subtitle="Manage office locations, contact details, and active visibility."
+          breadcrumbs={[{ label: 'Organization' }, { label: 'Branches' }]}
+          primaryAction={
+            <Button size="sm" onClick={() => handleOpenDialog()}>
+              <Plus className="h-4 w-4" />
+              Add Branch
+            </Button>
+          }
+        />
 
-    const handleSave = async () => {
-        try {
-            if (editingBranch) {
-                await updateBranchAsync({
-                    id: editingBranch.id,
-                    createdAt: editingBranch.createdAt,
-                    ...formData
-                });
-            } else {
-                await saveBranchAsync(formData);
+        {loading ? (
+          <SkeletonLoader rows={3} variant="cards" />
+        ) : branches.length === 0 ? (
+          <EmptyState
+            title="No branches found"
+            description="Add your first branch office to display it across the portal and website."
+            action={
+              <Button size="sm" onClick={() => handleOpenDialog()}>
+                <Plus className="h-4 w-4" />
+                Create Branch
+              </Button>
             }
-            setIsDialogOpen(false);
-        } catch (error) {
-            console.error('Error saving branch:', error);
-            alert('Failed to save branch');
-        }
-    };
-
-    const toggleStatus = async (branch: Branch) => {
-        const newStatus = branch.status === 'active' ? 'inactive' : 'active';
-        await updateBranchAsync({ ...branch, status: newStatus });
-    };
-
-    return (
-        <AdminLayout>
-            <div className="flex justify-between items-center mb-6">
-                <h1 className="text-2xl font-bold text-gray-900">Branch Management</h1>
-                <Button onClick={() => handleOpenDialog()}>
-                    <Plus className="w-4 h-4 mr-2" />
-                    Add Branch
-                </Button>
-            </div>
-
-            {loading ? (
-                <div className="text-center py-10 text-gray-500">Loading branches...</div>
-            ) : branches.length === 0 ? (
-                <div className="text-center py-10 bg-white rounded-lg border border-gray-200">
-                    <p className="text-gray-500 mb-4">No branches found.</p>
-                    <Button variant="outline" onClick={() => handleOpenDialog()}>
-                        Create your first branch
-                    </Button>
-                </div>
-            ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {branches.map((branch) => (
-                        <Card key={branch.id} className="relative group">
-                            <CardHeader className="pb-2">
-                                <div className="flex justify-between items-start">
-                                    <div>
-                                        <h3 className="font-semibold text-lg text-gray-900">{branch.name}</h3>
-                                        <p className="text-sm text-gray-500 flex items-center gap-1 mt-1">
-                                            <MapPin className="w-3 h-3" />
-                                            {branch.city}, {branch.state}
-                                        </p>
-                                    </div>
-                                    <div className={`
-                    px-2 py-1 rounded text-xs font-medium
-                    ${branch.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}
-                  `}>
-                                        {branch.status === 'active' ? 'Active' : 'Inactive'}
-                                    </div>
-                                </div>
-                            </CardHeader>
-                            <CardContent>
-                                <div className="space-y-2 text-sm text-gray-600 mb-4">
-                                    <p>{branch.address}</p>
-                                    <p className="flex items-center gap-2">
-                                        <Phone className="w-3 h-3" />
-                                        {branch.phone}
-                                    </p>
-                                    {branch.mapLink && (
-                                        <a
-                                            href={branch.mapLink}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-blue-600 hover:underline text-xs"
-                                        >
-                                            View on Map
-                                        </a>
-                                    )}
-                                </div>
-
-                                <div className="border-t pt-3 flex justify-between items-center">
-                                    <button
-                                        onClick={() => toggleStatus(branch)}
-                                        className="text-gray-500 hover:text-gray-700 text-xs flex items-center gap-1"
-                                    >
-                                        {branch.status === 'active' ? (
-                                            <><XCircle className="w-3 h-3" /> Deactivate</>
-                                        ) : (
-                                            <><CheckCircle className="w-3 h-3" /> Activate</>
-                                        )}
-                                    </button>
-
-                                    <div className="flex gap-2">
-                                        <Button variant="ghost" size="sm" onClick={() => handleOpenDialog(branch)}>
-                                            <Pencil className="w-4 h-4 text-blue-600" />
-                                        </Button>
-                                        <Button variant="ghost" size="sm" onClick={() => handleDelete(branch.id)}>
-                                            <Trash2 className="w-4 h-4 text-red-600" />
-                                        </Button>
-                                    </div>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    ))}
-                </div>
-            )}
-
-            {/* Add/Edit Dialog */}
-            <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-                <DialogContent className="sm:max-w-[425px]">
-                    <DialogHeader>
-                        <DialogTitle>{editingBranch ? 'Edit Branch' : 'Add New Branch'}</DialogTitle>
-                    </DialogHeader>
-                    <div className="grid gap-4 py-4">
-                        <div className="grid gap-2">
-                            <label htmlFor="name" className="text-sm font-medium">Branch Name</label>
-                            <input
-                                id="name"
-                                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                                value={formData.name}
-                                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                placeholder="e.g. Pune Head Office"
-                            />
-                        </div>
-                        <div className="grid gap-2">
-                            <label htmlFor="address" className="text-sm font-medium">Address</label>
-                            <textarea
-                                id="address"
-                                className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                                value={formData.address}
-                                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                                placeholder="Full street address"
-                            />
-                        </div>
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="grid gap-2">
-                                <label htmlFor="city" className="text-sm font-medium">City</label>
-                                <input
-                                    id="city"
-                                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
-                                    value={formData.city}
-                                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                                    placeholder="City"
-                                />
-                            </div>
-                            <div className="grid gap-2">
-                                <label htmlFor="state" className="text-sm font-medium">State</label>
-                                <input
-                                    id="state"
-                                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
-                                    value={formData.state}
-                                    onChange={(e) => setFormData({ ...formData, state: e.target.value })}
-                                    placeholder="State"
-                                />
-                            </div>
-                        </div>
-                        <div className="grid gap-2">
-                            <label htmlFor="phone" className="text-sm font-medium">Phone Number</label>
-                            <input
-                                id="phone"
-                                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
-                                value={formData.phone}
-                                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                                placeholder="+91 99999 99999"
-                            />
-                        </div>
-                        <div className="grid gap-2">
-                            <label htmlFor="mapLink" className="text-sm font-medium">Google Maps Link</label>
-                            <input
-                                id="mapLink"
-                                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
-                                value={formData.mapLink}
-                                onChange={(e) => setFormData({ ...formData, mapLink: e.target.value })}
-                                placeholder="https://maps.google.com/..."
-                            />
-                        </div>
-                        <div className="grid gap-2">
-                            <label htmlFor="status" className="text-sm font-medium">Status</label>
-                            <select
-                                id="status"
-                                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
-                                value={formData.status}
-                                onChange={(e) => setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })}
-                            >
-                                <option value="active">Active</option>
-                                <option value="inactive">Inactive</option>
-                            </select>
-                        </div>
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {branches.map((branch) => (
+              <Card key={branch.id} className="flex flex-col justify-between">
+                <CardHeader className="pb-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-base text-foreground truncate">{branch.name}</h3>
+                      <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                        <MapPin className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {branch.city}
+                          {branch.state ? `, ${branch.state}` : ''}
+                        </span>
+                      </p>
                     </div>
-                    <DialogFooter>
-                        <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancel</Button>
-                        <Button onClick={handleSave}>Save Branch</Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-        </AdminLayout>
-    );
+                    <StatusBadge status={branch.status} />
+                  </div>
+                </CardHeader>
+                <CardContent className="flex-1 flex flex-col justify-between space-y-4">
+                  <div className="space-y-2 text-sm text-muted-foreground">
+                    <p className="leading-relaxed">{branch.address || 'No street address provided'}</p>
+                    {branch.phone && (
+                      <p className="flex items-center gap-2 text-foreground">
+                        <Phone className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span>{branch.phone}</span>
+                      </p>
+                    )}
+                    {branch.mapLink && (
+                      <a
+                        href={branch.mapLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                      >
+                        View on Map
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-border pt-3">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void toggleStatus(branch)}
+                      className="text-xs text-muted-foreground px-2"
+                    >
+                      {branch.status === 'active' ? (
+                        <>
+                          <XCircle className="h-3.5 w-3.5" />
+                          Deactivate
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle className="h-3.5 w-3.5" />
+                          Activate
+                        </>
+                      )}
+                    </Button>
+
+                    <div className="flex gap-1">
+                      <IconButton
+                        aria-label={`Edit ${branch.name}`}
+                        size="sm"
+                        onClick={() => handleOpenDialog(branch)}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </IconButton>
+                      <IconButton
+                        aria-label={`Delete ${branch.name}`}
+                        size="sm"
+                        className="text-destructive hover:bg-destructive/10"
+                        onClick={() => setDeleteTarget(branch)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </IconButton>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+
+        <Dialog open={isDialogOpen} onOpenChange={(open) => !saving && setIsDialogOpen(open)}>
+          <DialogContent className="max-w-lg" preventDismiss={saving}>
+            <DialogHeader>
+              <DialogTitle>{editingBranch ? 'Edit Branch' : 'Add New Branch'}</DialogTitle>
+              <DialogDescription>Configure branch location details and contact information.</DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+              <FormField label="Branch Name" htmlFor="branch-name" required error={formErrors.name}>
+                <Input
+                  id="branch-name"
+                  value={formData.name}
+                  error={Boolean(formErrors.name)}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  placeholder="e.g. Pune Head Office"
+                />
+              </FormField>
+
+              <FormField label="Street Address" htmlFor="branch-address">
+                <Textarea
+                  id="branch-address"
+                  rows={3}
+                  value={formData.address}
+                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                  placeholder="Full street address"
+                />
+              </FormField>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <FormField label="City" htmlFor="branch-city" required error={formErrors.city}>
+                  <Input
+                    id="branch-city"
+                    value={formData.city}
+                    error={Boolean(formErrors.city)}
+                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                    placeholder="City"
+                  />
+                </FormField>
+                <FormField label="State" htmlFor="branch-state">
+                  <Input
+                    id="branch-state"
+                    value={formData.state}
+                    onChange={(e) => setFormData({ ...formData, state: e.target.value })}
+                    placeholder="State"
+                  />
+                </FormField>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <FormField label="Phone Number" htmlFor="branch-phone">
+                  <Input
+                    id="branch-phone"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    placeholder="+91 99999 99999"
+                  />
+                </FormField>
+                <FormField label="Status" htmlFor="branch-status">
+                  <NativeSelect
+                    id="branch-status"
+                    value={formData.status}
+                    onChange={(e) =>
+                      setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })
+                    }
+                  >
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </NativeSelect>
+                </FormField>
+              </div>
+
+              <FormField label="Google Maps Link" htmlFor="branch-map">
+                <Input
+                  id="branch-map"
+                  value={formData.mapLink}
+                  onChange={(e) => setFormData({ ...formData, mapLink: e.target.value })}
+                  placeholder="https://maps.google.com/..."
+                />
+              </FormField>
+
+              <FormActions>
+                <Button variant="outline" onClick={() => setIsDialogOpen(false)} disabled={saving}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={saving}>
+                  Save Branch
+                </Button>
+              </FormActions>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        <ConfirmationDialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => !open && setDeleteTarget(null)}
+          title="Delete Branch"
+          description={`Are you sure you want to delete "${deleteTarget?.name || 'this branch'}"?`}
+          confirmLabel="Delete"
+          variant="destructive"
+          loading={saving}
+          onConfirm={confirmDelete}
+        />
+      </PageContainer>
+    </AdminLayout>
+  );
 }

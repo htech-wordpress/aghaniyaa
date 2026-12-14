@@ -9,7 +9,7 @@
   },
   "hosting": [
     {
-      "target": "aghaniya-enterprises-llp",
+      "target": "user",
       "public": "aghaniya-user/dist",
       "ignore": [
         "firebase.json",
@@ -41,13 +41,10 @@
           "source": "**",
           "destination": "/index.html"
         }
-      ],
-      "predeploy": [
-        "npm --prefix \"aghaniya-user\" run build"
       ]
     },
     {
-      "target": "aghaniya-enterprises-llp-admin",
+      "target": "admin",
       "public": "aghaniya-admin/dist",
       "ignore": [
         "firebase.json",
@@ -79,9 +76,6 @@
           "source": "**",
           "destination": "/index.html"
         }
-      ],
-      "predeploy": [
-        "npm --prefix \"aghaniya-admin\" run build"
       ]
     }
   ]

@@ -6,8 +6,8 @@
     "scripts": {
         "dev": "vite",
         "build": "tsc -b && vite build",
-        "build:dev": "tsc -b && vite build --mode development",
-        "build:prod": "tsc -b && vite build --mode production",
+        "build:dev": "tsc -b && vite build --mode development && npm run postbuild",
+        "build:prod": "tsc -b && vite build --mode production && npm run postbuild",
         "postbuild": "node scripts/fix-assets-case.cjs",
         "lint": "eslint .",
         "preview": "vite preview"

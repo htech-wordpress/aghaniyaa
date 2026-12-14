@@ -1,468 +1,504 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AdminLayout } from '@/components/admin/AdminLayout';
-import { useAgent } from '@/contexts/AgentContext';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
+import {
+  DataTable,
+  ErrorState,
+  FilterBar,
+  MetricCard,
+  PageContainer,
+  PageHeader,
+  PerformanceChartsSection,
+  SearchInput,
+  type ActiveFilterChip,
+  type ColumnDef,
+} from '@/components/shared';
+import {
+  Avatar,
+  AvatarFallback,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  NativeSelect,
+  TableCell,
+  TableFooter,
+  TableRow,
+} from '@/components/ui';
+import { useAgent } from '@/hooks/useAgent';
 import { getDatabaseInstance } from '@/lib/firebase';
+import {
+  computeLeadStats,
+  createEmptyLeadStats,
+  formatCurrencyINR,
+  normalizeLeadRecord,
+  type AgentPerformanceRecord,
+  type LeadStateStats,
+  type RawRTDBLead,
+} from '@/lib/performance';
+import type { Lead } from '@/lib/storage';
 import { ref, get } from 'firebase/database';
-import { Users, TrendingUp, CheckCircle, Clock, User, Search, RefreshCw } from 'lucide-react';
-
-interface Agent {
-    id: string;
-    agentId: string;
-    name: string;
-    email: string;
-    phone?: string;
-    role: 'admin' | 'manager' | 'agent';
-    managerId?: string;
-    managerName?: string;
-    department?: string;
-    joiningDate?: string;
-    status: 'active' | 'inactive';
-}
-
-interface LeadStats {
-    total: number;
-    today: number;
-    new: number;
-    contacted: number;
-    inProgress: number;
-    approved: number;
-    rejected: number;
-}
+import { ArrowRight, CheckCircle, Clock, Eye, RefreshCw, TrendingUp, Users } from 'lucide-react';
 
 interface AgentPerformance {
-    agent: Agent;
-    stats: LeadStats;
+  agent: AgentPerformanceRecord;
+  stats: LeadStateStats;
+  leads: Lead[];
 }
 
 export function AdminPerformanceDashboard() {
-    const { currentAgent } = useAgent();
-    const [agentPerformances, setAgentPerformances] = useState<AgentPerformance[]>([]);
-    const [filteredPerformances, setFilteredPerformances] = useState<AgentPerformance[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [roleFilter, setRoleFilter] = useState<string>('all');
-    const [statusFilter, setStatusFilter] = useState<string>('active');
+  const navigate = useNavigate();
+  const { currentAgent } = useAgent();
+  const [agentPerformances, setAgentPerformances] = useState<AgentPerformance[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('active');
 
-    useEffect(() => {
-        loadAllAgentsPerformance();
-    }, []);
+  const loadAllAgentsPerformance = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const db = getDatabaseInstance();
+    if (!db) {
+      setLoading(false);
+      return;
+    }
 
-    useEffect(() => {
-        filterAgents();
-    }, [searchQuery, roleFilter, statusFilter, agentPerformances]);
+    try {
+      const [agentsSnap, adminsSnap, leadsSnap] = await Promise.all([
+        get(ref(db, 'agents')),
+        get(ref(db, 'adminUsers')),
+        get(ref(db, 'leads')),
+      ]);
 
-    const loadAllAgentsPerformance = async () => {
-        setLoading(true);
-        const db = getDatabaseInstance();
-        if (!db) {
-            setLoading(false);
-            return;
+      const allAgents: AgentPerformanceRecord[] = [];
+      const nameMap = new Map<string, string>();
+      const agentByCustomId = new Map<string, string>();
+
+      agentsSnap.forEach((childSnap) => {
+        const data = childSnap.val() as Omit<AgentPerformanceRecord, 'id'>;
+        const record: AgentPerformanceRecord = { id: childSnap.key!, ...data };
+        allAgents.push(record);
+        nameMap.set(childSnap.key!, data.name);
+        if (data.agentId) agentByCustomId.set(data.agentId, childSnap.key!);
+      });
+
+      adminsSnap.forEach((childSnap) => {
+        const data = childSnap.val() as { name?: string };
+        if (data.name) nameMap.set(childSnap.key!, data.name);
+      });
+
+      allAgents.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
+      const agentsWithManagers = allAgents.map((agent) => ({
+        ...agent,
+        managerName: agent.managerId ? nameMap.get(agent.managerId) : undefined,
+      }));
+
+      const leadsByAgent = new Map<string, Lead[]>();
+      agentsWithManagers.forEach((agent) => {
+        leadsByAgent.set(agent.id, []);
+      });
+
+      leadsSnap.forEach((childSnap) => {
+        const raw = childSnap.val() as RawRTDBLead;
+        const normalized = normalizeLeadRecord(childSnap.key!, raw);
+        const targetId =
+          normalized.assignedTo && leadsByAgent.has(normalized.assignedTo)
+            ? normalized.assignedTo
+            : normalized.assignedToAgentId
+              ? agentByCustomId.get(normalized.assignedToAgentId)
+              : undefined;
+
+        if (targetId && leadsByAgent.has(targetId)) {
+          leadsByAgent.get(targetId)!.push(normalized);
         }
+      });
 
-        try {
-            // 1. Load Agents
-            const agentsRef = ref(db, 'agents');
-            const agentsSnap = await get(agentsRef);
-            const allAgents: Agent[] = [];
+      setAgentPerformances(
+        agentsWithManagers.map((agent) => {
+          const agentLeads = leadsByAgent.get(agent.id) || [];
+          return {
+            agent,
+            leads: agentLeads,
+            stats: computeLeadStats(agentLeads),
+          };
+        })
+      );
+    } catch (err) {
+      console.error('Error loading agent performance:', err);
+      setError('Failed to load agent performance data.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-            // Create a map to store manager IDs -> Names
-            const agentMap = new Map<string, string>();
+  useEffect(() => {
+    void loadAllAgentsPerformance();
+  }, [loadAllAgentsPerformance]);
 
-            agentsSnap.forEach((childSnap) => {
-                const data = childSnap.val();
-                allAgents.push({ id: childSnap.key!, ...data } as Agent);
-                agentMap.set(childSnap.key!, data.name);
-            });
+  const filteredPerformances = useMemo(() => {
+    return agentPerformances.filter((perf) => {
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const match =
+          (perf.agent.name || '').toLowerCase().includes(q) ||
+          (perf.agent.agentId || '').toLowerCase().includes(q) ||
+          (perf.agent.email || '').toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      if (roleFilter !== 'all' && perf.agent.role !== roleFilter) return false;
+      if (statusFilter !== 'all' && perf.agent.status !== statusFilter) return false;
+      return true;
+    });
+  }, [agentPerformances, searchQuery, roleFilter, statusFilter]);
 
-            // Also load Admin Users (admins can store agent data or be managers)
-            // But usually performance is about Agents. If admins also take leads, they might be in adminUsers.
-            // For now, let's assume we performance track 'agents' node primarily. 
-            // If managers are in adminUsers, we might need their names.
-            const adminsRef = ref(db, 'adminUsers');
-            const adminsSnap = await get(adminsRef);
-            adminsSnap.forEach((childSnap) => {
-                const data = childSnap.val();
-                agentMap.set(childSnap.key!, data.name);
-                // We typically don't track admin performance in this specific dashboard unless they are in 'agents' list
-                // If the user wants admins here, they should be in the agents list or merged.
-            });
+  const filteredAllLeads = useMemo(
+    () => filteredPerformances.flatMap((p) => p.leads),
+    [filteredPerformances]
+  );
 
-            // Sort agents by name
-            allAgents.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const totalStats = useMemo<LeadStateStats>(
+    () =>
+      filteredPerformances.reduce(
+        (acc, perf) => ({
+          total: acc.total + perf.stats.total,
+          today: acc.today + perf.stats.today,
+          thisWeek: acc.thisWeek + perf.stats.thisWeek,
+          thisMonth: acc.thisMonth + perf.stats.thisMonth,
+          new: acc.new + perf.stats.new,
+          contacted: acc.contacted + perf.stats.contacted,
+          inProgress: acc.inProgress + perf.stats.inProgress,
+          approved: acc.approved + perf.stats.approved,
+          rejected: acc.rejected + perf.stats.rejected,
+          totalAmount: acc.totalAmount + perf.stats.totalAmount,
+          approvedAmount: acc.approvedAmount + perf.stats.approvedAmount,
+        }),
+        createEmptyLeadStats()
+      ),
+    [filteredPerformances]
+  );
 
-            // Add manager names to agents
-            const agentsWithManagers = allAgents.map(agent => ({
-                ...agent,
-                managerName: agent.managerId ? agentMap.get(agent.managerId) : undefined
-            }));
+  const overallApprovalRate = totalStats.total > 0 ? Math.round((totalStats.approved / totalStats.total) * 100) : 0;
 
-            // 2. Load All Leads (for aggregation)
-            const leadsRef = ref(db, 'leads');
-            const leadsSnap = await get(leadsRef);
+  const activeFilters: ActiveFilterChip[] = [
+    ...(searchQuery ? [{ key: 'search', label: 'Search', value: searchQuery, onRemove: () => setSearchQuery('') }] : []),
+    ...(roleFilter !== 'all' ? [{ key: 'role', label: 'Role', value: roleFilter, onRemove: () => setRoleFilter('all') }] : []),
+    ...(statusFilter !== 'active' ? [{ key: 'status', label: 'Status', value: statusFilter, onRemove: () => setStatusFilter('active') }] : []),
+  ];
 
-            // Initialize stats map
-            const statsMap = new Map<string, LeadStats>();
-            agentsWithManagers.forEach(agent => {
-                statsMap.set(agent.id, {
-                    total: 0,
-                    today: 0,
-                    new: 0,
-                    contacted: 0,
-                    inProgress: 0,
-                    approved: 0,
-                    rejected: 0,
-                });
-            });
+  const columns: ColumnDef<AgentPerformance>[] = [
+    {
+      id: 'agent',
+      header: 'Agent',
+      sortable: true,
+      accessor: (r) => r.agent.name,
+      cell: ({ agent }) => (
+        <div className="flex items-center gap-3">
+          <Avatar size="sm">
+            <AvatarFallback>{(agent.name || 'AG').slice(0, 2)}</AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <p className="font-medium text-foreground truncate">{agent.name}</p>
+            <p className="text-xs text-muted-foreground truncate">
+              {agent.agentId} • {agent.email}
+            </p>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'role',
+      header: 'Role',
+      sortable: true,
+      accessor: (r) => r.agent.role,
+      cell: ({ agent }) => (
+        <Badge
+          variant={agent.role === 'admin' ? 'destructive' : agent.role === 'manager' ? 'purple' : 'info'}
+          className="capitalize"
+        >
+          {agent.role}
+        </Badge>
+      ),
+    },
+    {
+      id: 'manager',
+      header: 'Manager',
+      hideable: true,
+      accessor: (r) => r.agent.managerName || '-',
+      cell: ({ agent }) => <span className="text-muted-foreground">{agent.managerName || '-'}</span>,
+    },
+    {
+      id: 'total',
+      header: 'Total',
+      align: 'center',
+      sortable: true,
+      accessor: (r) => r.stats.total,
+      cell: ({ stats }) => <span className="font-semibold tabular-nums">{stats.total}</span>,
+    },
+    {
+      id: 'today',
+      header: 'Today',
+      align: 'center',
+      sortable: true,
+      accessor: (r) => r.stats.today,
+      cell: ({ stats }) => <span className="tabular-nums font-medium text-warning">{stats.today}</span>,
+    },
+    {
+      id: 'new',
+      header: 'New',
+      align: 'center',
+      sortable: true,
+      accessor: (r) => r.stats.new,
+      cell: ({ stats }) => <span className="tabular-nums font-medium text-info">{stats.new}</span>,
+    },
+    {
+      id: 'contacted',
+      header: 'Contacted',
+      align: 'center',
+      sortable: true,
+      hideable: true,
+      accessor: (r) => r.stats.contacted,
+      cell: ({ stats }) => <span className="tabular-nums font-medium">{stats.contacted}</span>,
+    },
+    {
+      id: 'inProgress',
+      header: 'Progress',
+      align: 'center',
+      sortable: true,
+      accessor: (r) => r.stats.inProgress,
+      cell: ({ stats }) => <span className="tabular-nums font-medium">{stats.inProgress}</span>,
+    },
+    {
+      id: 'approved',
+      header: 'Approved',
+      align: 'center',
+      sortable: true,
+      accessor: (r) => r.stats.approved,
+      cell: ({ stats }) => <span className="tabular-nums font-semibold text-success">{stats.approved}</span>,
+    },
+    {
+      id: 'rejected',
+      header: 'Rejected',
+      align: 'center',
+      sortable: true,
+      hideable: true,
+      accessor: (r) => r.stats.rejected,
+      cell: ({ stats }) => <span className="tabular-nums font-medium text-destructive">{stats.rejected}</span>,
+    },
+    {
+      id: 'conversion',
+      header: 'Conv. %',
+      align: 'center',
+      sortable: true,
+      hideable: true,
+      accessor: (r) => (r.stats.total > 0 ? Math.round((r.stats.approved / r.stats.total) * 100) : 0),
+      cell: ({ stats }) => {
+        const pct = stats.total > 0 ? Math.round((stats.approved / stats.total) * 100) : 0;
+        return <span className="tabular-nums text-xs font-medium text-muted-foreground">{pct}%</span>;
+      },
+    },
+    {
+      id: 'actions',
+      header: 'Details',
+      align: 'right',
+      cell: ({ agent }) => (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            navigate(`/performance-dashboard/${agent.id}`);
+          }}
+        >
+          <Eye className="h-3.5 w-3.5" />
+          View Work
+        </Button>
+      ),
+    },
+  ];
 
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
+  return (
+    <AdminLayout>
+      <PageContainer>
+        <PageHeader
+          title="Performance Dashboard"
+          subtitle="Monitor organization-wide agent performance, lead states, and individual workloads."
+          breadcrumbs={[{ label: 'Analytics' }, { label: 'Performance Dashboard' }]}
+          secondaryActions={
+            <Button variant="outline" size="sm" onClick={() => void loadAllAgentsPerformance()} loading={loading}>
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </Button>
+          }
+        />
 
-            // 3. Aggregate Stats
-            leadsSnap.forEach((childSnap) => {
-                const lead = childSnap.val();
-                const assignedTo = lead.assignedTo;
-
-                if (assignedTo && statsMap.has(assignedTo)) {
-                    const stats = statsMap.get(assignedTo)!;
-                    stats.total++;
-
-                    // Created Today
-                    if (lead.createdAt) {
-                        const created = new Date(lead.createdAt);
-                        if (created >= today) {
-                            stats.today++;
-                        }
-                    } else if (lead.timestamp) {
-                        const created = new Date(lead.timestamp);
-                        if (created >= today) {
-                            stats.today++;
-                        }
-                    }
-
-                    // Status
-                    const status = (lead.status || 'new').toLowerCase();
-                    if (status === 'new') stats.new++;
-                    else if (status === 'contacted') stats.contacted++;
-                    else if (['in-progress', 'in progress', 'proposal', 'negotiation', 'qualified'].includes(status)) stats.inProgress++;
-                    else if (status === 'approved') stats.approved++;
-                    else if (status === 'rejected') stats.rejected++;
-                }
-            });
-
-            // 4. Combine
-            const finalPerformances: AgentPerformance[] = agentsWithManagers.map(agent => ({
-                agent,
-                stats: statsMap.get(agent.id)!
-            }));
-
-            setAgentPerformances(finalPerformances);
-            setFilteredPerformances(finalPerformances);
-
-        } catch (error) {
-            console.error('Error loading agent performance:', error);
-            alert('Failed to load agent performance data');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const filterAgents = () => {
-        let filtered = [...agentPerformances];
-
-        // Filter by search query (name or agent ID)
-        if (searchQuery.trim()) {
-            const query = searchQuery.toLowerCase();
-            filtered = filtered.filter(
-                (perf) =>
-                    (perf.agent.name || '').toLowerCase().includes(query) ||
-                    (perf.agent.agentId || '').toLowerCase().includes(query) ||
-                    (perf.agent.email || '').toLowerCase().includes(query)
-            );
-        }
-
-        // Filter by role
-        if (roleFilter !== 'all') {
-            filtered = filtered.filter((perf) => perf.agent.role === roleFilter);
-        }
-
-        // Filter by status
-        if (statusFilter !== 'all') {
-            filtered = filtered.filter((perf) => perf.agent.status === statusFilter);
-        }
-
-        setFilteredPerformances(filtered);
-    };
-
-    const getTotalStats = (): LeadStats => {
-        return filteredPerformances.reduce(
-            (acc, perf) => ({
-                total: acc.total + perf.stats.total,
-                today: acc.today + perf.stats.today,
-                new: acc.new + perf.stats.new,
-                contacted: acc.contacted + perf.stats.contacted,
-                inProgress: acc.inProgress + perf.stats.inProgress,
-                approved: acc.approved + perf.stats.approved,
-                rejected: acc.rejected + perf.stats.rejected,
-            }),
-            {
-                total: 0, today: 0, new: 0, contacted: 0, inProgress: 0, approved: 0, rejected: 0
-            }
-        );
-    };
-
-    const totalStats = getTotalStats();
-
-    return (
-        <AdminLayout>
-            <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                    <div>
-                        <h1 className="text-3xl font-bold text-gray-900">Performance Dashboard</h1>
-                        <p className="text-gray-600 mt-1">Monitor all agents' performance and lead statistics (Realtime DB)</p>
-                    </div>
-                    <Button onClick={loadAllAgentsPerformance} disabled={loading}>
-                        <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
-                        Refresh
-                    </Button>
-                </div>
-
-                {/* Overview Stats */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600">Total Agents</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="flex items-center">
-                                <Users className="h-8 w-8 text-blue-500 mr-3" />
-                                <div className="text-3xl font-bold">{filteredPerformances.length}</div>
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600">Total Leads</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="flex items-center">
-                                <TrendingUp className="h-8 w-8 text-purple-500 mr-3" />
-                                <div className="text-3xl font-bold">{totalStats.total}</div>
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600">Today's Leads</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="flex items-center">
-                                <Clock className="h-8 w-8 text-orange-500 mr-3" />
-                                <div className="text-3xl font-bold">{totalStats.today}</div>
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600">Approved</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="flex items-center">
-                                <CheckCircle className="h-8 w-8 text-green-500 mr-3" />
-                                <div className="text-3xl font-bold text-green-600">{totalStats.approved}</div>
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
-
-                {/* Filters */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Filter Agents</CardTitle>
-                        <CardDescription>Search and filter by name, ID, role, or status</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div>
-                                <Label htmlFor="search">Search by Name or ID</Label>
-                                <div className="relative mt-1">
-                                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                                    <input
-                                        id="search"
-                                        type="text"
-                                        value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                        placeholder="Search name, ID, or email..."
-                                        className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                    />
-                                </div>
-                            </div>
-
-                            <div>
-                                <Label htmlFor="roleFilter">Filter by Role</Label>
-                                <select
-                                    id="roleFilter"
-                                    value={roleFilter}
-                                    onChange={(e) => setRoleFilter(e.target.value)}
-                                    className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                >
-                                    <option value="all">All Roles</option>
-                                    {(currentAgent?.role === 'admin' || !currentAgent) && <option value="admin">Admin</option>}
-                                    <option value="manager">Manager</option>
-                                    <option value="agent">Agent</option>
-                                </select>
-                            </div>
-
-                            <div>
-                                <Label htmlFor="statusFilter">Filter by Status</Label>
-                                <select
-                                    id="statusFilter"
-                                    value={statusFilter}
-                                    onChange={(e) => setStatusFilter(e.target.value)}
-                                    className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                >
-                                    <option value="all">All Status</option>
-                                    <option value="active">Active</option>
-                                    <option value="inactive">Inactive</option>
-                                </select>
-                            </div>
-                        </div>
-                    </CardContent>
-                </Card>
-
-                {/* Performance Table */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Agent Performance</CardTitle>
-                        <CardDescription>
-                            Showing {filteredPerformances.length} of {agentPerformances.length} agents
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        {loading ? (
-                            <div className="text-center py-8 text-gray-500">Loading agent performance...</div>
-                        ) : filteredPerformances.length === 0 ? (
-                            <div className="text-center py-8 text-gray-500">
-                                No agents found matching your filters.
-                            </div>
-                        ) : (
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-sm">
-                                    <thead className="bg-gray-50 border-b">
-                                        <tr>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Agent</th>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Role</th>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Manager</th>
-                                            <th className="px-4 py-3 text-center font-medium text-gray-600">Total</th>
-                                            <th className="px-4 py-3 text-center font-medium text-gray-600">Today</th>
-                                            <th className="px-4 py-3 text-center font-medium text-gray-600">New</th>
-                                            <th className="px-4 py-3 text-center font-medium text-gray-600">Contacted</th>
-                                            <th className="px-4 py-3 text-center font-medium text-gray-600">Progress</th>
-                                            <th className="px-4 py-3 text-center font-medium text-gray-600">Approved</th>
-                                            <th className="px-4 py-3 text-center font-medium text-gray-600">Rejected</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y">
-                                        {filteredPerformances.map(({ agent, stats }) => (
-                                            <tr key={agent.id} className="hover:bg-gray-50">
-                                                <td className="px-4 py-3">
-                                                    <div className="flex items-center">
-                                                        <div className="bg-blue-100 p-2 rounded-full mr-3">
-                                                            <User className="h-4 w-4 text-blue-600" />
-                                                        </div>
-                                                        <div>
-                                                            <div className="font-semibold">{agent.name}</div>
-                                                            <div className="text-xs text-gray-500">{agent.agentId}</div>
-                                                            <div className="text-xs text-gray-500">{agent.email}</div>
-                                                        </div>
-                                                    </div>
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    <span className={`inline-flex px-2 py-1 text-xs rounded-full ${agent.role === 'admin' ? 'bg-red-100 text-red-700' :
-                                                        agent.role === 'manager' ? 'bg-purple-100 text-purple-700' :
-                                                            'bg-blue-100 text-blue-700'
-                                                        }`}>
-                                                        {agent.role}
-                                                    </span>
-                                                </td>
-                                                <td className="px-4 py-3 text-sm text-gray-600">
-                                                    {agent.managerName || '-'}
-                                                </td>
-                                                <td className="px-4 py-3 text-center">
-                                                    <span className="font-bold text-lg">{stats.total}</span>
-                                                </td>
-                                                <td className="px-4 py-3 text-center">
-                                                    <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-orange-100 text-orange-700 font-semibold">
-                                                        {stats.today}
-                                                    </span>
-                                                </td>
-                                                <td className="px-4 py-3 text-center">
-                                                    <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-blue-100 text-blue-700 font-semibold">
-                                                        {stats.new}
-                                                    </span>
-                                                </td>
-                                                <td className="px-4 py-3 text-center">
-                                                    <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-yellow-100 text-yellow-700 font-semibold">
-                                                        {stats.contacted}
-                                                    </span>
-                                                </td>
-                                                <td className="px-4 py-3 text-center">
-                                                    <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-purple-100 text-purple-700 font-semibold">
-                                                        {stats.inProgress}
-                                                    </span>
-                                                </td>
-                                                <td className="px-4 py-3 text-center">
-                                                    <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-green-100 text-green-700 font-semibold">
-                                                        {stats.approved}
-                                                    </span>
-                                                </td>
-                                                <td className="px-4 py-3 text-center">
-                                                    <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-red-100 text-red-700 font-semibold">
-                                                        {stats.rejected}
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                    <tfoot className="bg-gray-50 border-t-2 font-semibold">
-                                        <tr>
-                                            <td className="px-4 py-3" colSpan={3}>
-                                                <span className="font-bold">TOTAL ({filteredPerformances.length} agents)</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center">
-                                                <span className="font-bold text-lg">{totalStats.total}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center">
-                                                <span className="font-bold text-orange-600">{totalStats.today}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center">
-                                                <span className="font-bold text-blue-600">{totalStats.new}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center">
-                                                <span className="font-bold text-yellow-600">{totalStats.contacted}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center">
-                                                <span className="font-bold text-purple-600">{totalStats.inProgress}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center">
-                                                <span className="font-bold text-green-600">{totalStats.approved}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center">
-                                                <span className="font-bold text-red-600">{totalStats.rejected}</span>
-                                            </td>
-                                        </tr>
-                                    </tfoot>
-                                </table>
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
+        {error ? (
+          <ErrorState description={error} onRetry={() => void loadAllAgentsPerformance()} />
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <MetricCard
+                title="Matching Agents"
+                value={filteredPerformances.length}
+                loading={loading}
+                tone="primary"
+                icon={<Users className="h-4 w-4" />}
+                description="Click any agent to inspect work"
+              />
+              <MetricCard
+                title="Total Assigned Leads"
+                value={totalStats.total}
+                loading={loading}
+                tone="info"
+                icon={<TrendingUp className="h-4 w-4" />}
+                description={`Pipeline value: ${formatCurrencyINR(totalStats.totalAmount)}`}
+              />
+              <MetricCard
+                title="Today's Leads"
+                value={totalStats.today}
+                loading={loading}
+                tone="warning"
+                icon={<Clock className="h-4 w-4" />}
+                description={`${totalStats.thisWeek} this week • ${totalStats.thisMonth} this month`}
+              />
+              <MetricCard
+                title="Approved Leads"
+                value={totalStats.approved}
+                loading={loading}
+                tone="success"
+                icon={<CheckCircle className="h-4 w-4" />}
+                description={`${overallApprovalRate}% conversion • ${formatCurrencyINR(totalStats.approvedAmount)}`}
+              />
             </div>
-        </AdminLayout>
-    );
+
+            {!loading && (
+              <PerformanceChartsSection
+                leads={filteredAllLeads}
+                stats={totalStats}
+                title="Organization Lead State Trends"
+                description="Aggregated lead activity across matching agents"
+              />
+            )}
+
+            <Card>
+              <CardContent className="p-4">
+                <FilterBar
+                  activeFilters={activeFilters}
+                  onClearAll={() => {
+                    setSearchQuery('');
+                    setRoleFilter('all');
+                    setStatusFilter('active');
+                  }}
+                >
+                  <SearchInput
+                    value={searchQuery}
+                    onChange={setSearchQuery}
+                    placeholder="Search name, ID, or email..."
+                    label="Search agents"
+                    className="lg:w-72"
+                  />
+                  <div className="w-full sm:w-44">
+                    <NativeSelect
+                      aria-label="Filter by role"
+                      value={roleFilter}
+                      onChange={(e) => setRoleFilter(e.target.value)}
+                    >
+                      <option value="all">All Roles</option>
+                      {(currentAgent?.role === 'admin' || !currentAgent) && <option value="admin">Admin</option>}
+                      <option value="manager">Manager</option>
+                      <option value="agent">Agent</option>
+                    </NativeSelect>
+                  </div>
+                  <div className="w-full sm:w-44">
+                    <NativeSelect
+                      aria-label="Filter by status"
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="active">Active</option>
+                      <option value="inactive">Inactive</option>
+                    </NativeSelect>
+                  </div>
+                </FilterBar>
+              </CardContent>
+            </Card>
+
+            <DataTable
+              data={filteredPerformances}
+              columns={columns}
+              getRowId={(r) => r.agent.id}
+              loading={loading}
+              enableColumnVisibility
+              onRowClick={({ agent }) => navigate(`/performance-dashboard/${agent.id}`)}
+              emptyTitle="No matching agents"
+              emptyDescription="Adjust your search query or filters to see agent performance."
+              mobileCardRenderer={({ agent, stats }) => (
+                <Card>
+                  <CardContent className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-sm">{agent.name}</p>
+                        <p className="text-xs text-muted-foreground">{agent.agentId} • {agent.email}</p>
+                      </div>
+                      <Badge variant="outline" className="capitalize">{agent.role}</Badge>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 border-t border-border pt-3 text-center text-xs">
+                      <div>
+                        <p className="text-muted-foreground">Total</p>
+                        <p className="font-semibold text-sm">{stats.total}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Today</p>
+                        <p className="font-semibold text-sm text-warning">{stats.today}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Approved</p>
+                        <p className="font-semibold text-sm text-success">{stats.approved}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Rejected</p>
+                        <p className="font-semibold text-sm text-destructive">{stats.rejected}</p>
+                      </div>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      onClick={() => navigate(`/performance-dashboard/${agent.id}`)}
+                    >
+                      View Work & Leads
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </CardContent>
+                </Card>
+              )}
+              footer={
+                filteredPerformances.length > 0 ? (
+                  <TableFooter>
+                    <TableRow>
+                      <TableCell colSpan={3} className="px-4 py-3 font-semibold">
+                        TOTAL ({filteredPerformances.length} agents)
+                      </TableCell>
+                      <TableCell className="px-4 py-3 text-center font-semibold tabular-nums">{totalStats.total}</TableCell>
+                      <TableCell className="px-4 py-3 text-center font-semibold tabular-nums text-warning">{totalStats.today}</TableCell>
+                      <TableCell className="px-4 py-3 text-center font-semibold tabular-nums text-info">{totalStats.new}</TableCell>
+                      <TableCell className="px-4 py-3 text-center font-semibold tabular-nums">{totalStats.contacted}</TableCell>
+                      <TableCell className="px-4 py-3 text-center font-semibold tabular-nums">{totalStats.inProgress}</TableCell>
+                      <TableCell className="px-4 py-3 text-center font-semibold tabular-nums text-success">{totalStats.approved}</TableCell>
+                      <TableCell className="px-4 py-3 text-center font-semibold tabular-nums text-destructive">{totalStats.rejected}</TableCell>
+                      <TableCell className="px-4 py-3 text-center font-semibold tabular-nums">{overallApprovalRate}%</TableCell>
+                      <TableCell />
+                    </TableRow>
+                  </TableFooter>
+                ) : undefined
+              }
+            />
+          </>
+        )}
+      </PageContainer>
+    </AdminLayout>
+  );
 }

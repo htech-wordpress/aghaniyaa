@@ -36,7 +36,6 @@ const STATIC_ROUTES = [
   { path: '/contact', priority: '0.8', changefreq: 'monthly' },
   { path: '/loans', priority: '0.9', changefreq: 'weekly' },
   { path: '/emi-calculator', priority: '0.7', changefreq: 'monthly' },
-  { path: '/cibil-check', priority: '0.7', changefreq: 'monthly' },
   { path: '/our-team', priority: '0.6', changefreq: 'monthly' },
   { path: '/careers', priority: '0.6', changefreq: 'monthly' },
   { path: '/testimonials', priority: '0.6', changefreq: 'monthly' },

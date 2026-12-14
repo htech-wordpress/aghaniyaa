@@ -1,309 +1,272 @@
 import { useEffect, useState } from 'react';
 import { AdminLayout } from '@/components/admin/AdminLayout';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { useAgent } from '@/contexts/AgentContext';
+import {
+  AccessDeniedState,
+  LoadingState,
+  PageContainer,
+  PageHeader,
+  StatusBadge,
+} from '@/components/shared';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui';
+import { useAgent } from '@/hooks/useAgent';
 import { getDatabaseInstance } from '@/lib/firebase';
 import { ref, child, get, query, orderByChild, equalTo } from 'firebase/database';
-import { User, Mail, Phone, Briefcase, Calendar, Shield, Users, Building } from 'lucide-react';
+import { Briefcase, Building, Calendar, Mail, Phone, Shield, User, Users } from 'lucide-react';
+
+interface ManagerInfo {
+  id: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  agentId?: string;
+  role?: string;
+}
 
 export function AgentUserProfile() {
-    interface ManagerInfo {
-        id: string;
-        name?: string;
-        email?: string;
-        phone?: string;
-        agentId?: string;
-        role?: string;
-        [key: string]: any; // Fallback for other fields
-    }
+  const { currentAgent, loading: agentLoading } = useAgent();
+  const [manager, setManager] = useState<ManagerInfo | null>(null);
+  const [loading, setLoading] = useState(true);
 
-    const { currentAgent, loading: agentLoading } = useAgent();
-    const [manager, setManager] = useState<ManagerInfo | null>(null);
-    const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const loadManagerInfo = async () => {
+      if (!currentAgent?.managerId) {
+        setLoading(false);
+        return;
+      }
 
-    useEffect(() => {
-        const loadManagerInfo = async () => {
-            if (!currentAgent?.managerId) {
-                setLoading(false);
-                return;
-            }
+      const db = getDatabaseInstance();
+      if (!db) {
+        setLoading(false);
+        return;
+      }
 
-            const db = getDatabaseInstance();
-            if (!db) {
-                setLoading(false);
-                return;
-            }
+      try {
+        const managerSnap = await get(child(ref(db), `agents/${currentAgent.managerId}`));
+        if (managerSnap.exists()) {
+          setManager({ id: managerSnap.key!, ...(managerSnap.val() as Omit<ManagerInfo, 'id'>) });
+          return;
+        }
 
-            try {
-                // 1. Try Agents Collection (Doc ID) - System ID
-                // In RDB: agents/$uid
-                const managerSnap = await get(child(ref(db), `agents/${currentAgent.managerId}`));
-                if (managerSnap.exists()) {
-                    setManager({ id: managerSnap.key!, ...managerSnap.val() } as ManagerInfo);
-                    return;
-                }
+        const agentsRef = ref(db, 'agents');
+        const q = query(agentsRef, orderByChild('agentId'), equalTo(currentAgent.managerId));
+        const snapshot = await get(q);
+        if (snapshot.exists()) {
+          let found: ManagerInfo | null = null;
+          snapshot.forEach((childSnap) => {
+            found = { id: childSnap.key!, ...(childSnap.val() as Omit<ManagerInfo, 'id'>) };
+            return true;
+          });
+          if (found) {
+            setManager(found);
+            return;
+          }
+        }
 
-                // 2. Try Agents Collection (Custom ID - agentId field)
-                const agentsRef = ref(db, 'agents');
-                const q = query(agentsRef, orderByChild('agentId'), equalTo(currentAgent.managerId));
-                const snapshot = await get(q);
-
-                if (snapshot.exists()) {
-                    // Get first match
-                    let found: ManagerInfo | null = null;
-                    snapshot.forEach((childSnap) => {
-                        found = { id: childSnap.key!, ...childSnap.val() } as ManagerInfo;
-                        return true; // Stop
-                    });
-                    if (found) {
-                        setManager(found);
-                        return;
-                    }
-                }
-
-                // 3. Try Admins Collection (Doc ID) - If manager is an admin
-                const adminSnap = await get(child(ref(db), `admins/${currentAgent.managerId}`));
-                if (adminSnap.exists()) {
-                    setManager({ id: adminSnap.key!, ...adminSnap.val(), role: 'admin' } as ManagerInfo);
-                    return;
-                }
-
-                console.warn(`Manager details not found in 'agents' or 'admins' for ID: ${currentAgent.managerId}`);
-            } catch (error) {
-                console.error('Error loading manager:', error);
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        loadManagerInfo();
-    }, [currentAgent]);
-
-    const formatDate = (dateString?: string) => {
-        if (!dateString) return 'N/A';
-        return new Date(dateString).toLocaleDateString('en-US', {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric'
-        });
+        const adminSnap = await get(child(ref(db), `admins/${currentAgent.managerId}`));
+        if (adminSnap.exists()) {
+          setManager({
+            id: adminSnap.key!,
+            ...(adminSnap.val() as Omit<ManagerInfo, 'id'>),
+            role: 'admin',
+          });
+        }
+      } catch (error) {
+        console.error('Error loading manager:', error);
+      } finally {
+        setLoading(false);
+      }
     };
 
-    if (agentLoading || loading) {
-        return (
-            <AdminLayout>
-                <div className="flex items-center justify-center py-20">
-                    <div className="text-gray-500">Loading profile...</div>
-                </div>
-            </AdminLayout>
-        );
-    }
+    void loadManagerInfo();
+  }, [currentAgent]);
 
-    if (!currentAgent) {
-        return (
-            <AdminLayout>
-                <div className="flex items-center justify-center py-20">
-                    <div className="text-red-500">Unable to load profile. Please contact administrator.</div>
-                </div>
-            </AdminLayout>
-        );
-    }
+  const formatDate = (dateString?: string) => {
+    if (!dateString) return 'N/A';
+    return new Date(dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+  };
 
+  if (agentLoading || loading) {
     return (
-        <AdminLayout>
-            <div className="space-y-6">
-                <div>
-                    <h1 className="text-3xl font-bold text-gray-900">User Profile</h1>
-                    <p className="text-gray-600 mt-1">Your profile information and details</p>
-                </div>
-
-                {/* Profile Overview */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Profile Information</CardTitle>
-                        <CardDescription>Your personal and professional details</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid md:grid-cols-2 gap-6">
-                            {/* Agent ID */}
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-blue-100 p-2 rounded-lg">
-                                    <Shield className="h-5 w-5 text-blue-600" />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Agent ID</p>
-                                    <p className="font-semibold text-lg">{currentAgent.agentId}</p>
-                                </div>
-                            </div>
-
-                            {/* Full Name */}
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-purple-100 p-2 rounded-lg">
-                                    <User className="h-5 w-5 text-purple-600" />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Full Name</p>
-                                    <p className="font-semibold text-lg">{currentAgent.name}</p>
-                                </div>
-                            </div>
-
-                            {/* Email */}
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-green-100 p-2 rounded-lg">
-                                    <Mail className="h-5 w-5 text-green-600" />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Email Address</p>
-                                    <p className="font-semibold">{currentAgent.email}</p>
-                                </div>
-                            </div>
-
-                            {/* Phone */}
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-orange-100 p-2 rounded-lg">
-                                    <Phone className="h-5 w-5 text-orange-600" />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Phone Number</p>
-                                    <p className="font-semibold">{currentAgent.phone || 'Not provided'}</p>
-                                </div>
-                            </div>
-
-                            {/* Role */}
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-indigo-100 p-2 rounded-lg">
-                                    <Briefcase className="h-5 w-5 text-indigo-600" />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Role</p>
-                                    <p className="font-semibold capitalize">{currentAgent.role}</p>
-                                </div>
-                            </div>
-
-                            {/* Department */}
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-pink-100 p-2 rounded-lg">
-                                    <Building className="h-5 w-5 text-pink-600" />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Department</p>
-                                    <p className="font-semibold">{currentAgent.department || 'Not assigned'}</p>
-                                </div>
-                            </div>
-
-                            {/* Joining Date */}
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-cyan-100 p-2 rounded-lg">
-                                    <Calendar className="h-5 w-5 text-cyan-600" />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Onboarding Date</p>
-                                    <p className="font-semibold">{formatDate(currentAgent.joiningDate)}</p>
-                                </div>
-                            </div>
-
-                            {/* Status */}
-                            <div className="flex items-start space-x-3">
-                                <div className={`p-2 rounded-lg ${currentAgent.status === 'active' ? 'bg-green-100' : 'bg-gray-100'
-                                    }`}>
-                                    <User className={`h-5 w-5 ${currentAgent.status === 'active' ? 'text-green-600' : 'text-gray-600'
-                                        }`} />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Status</p>
-                                    <span className={`inline-flex px-3 py-1 text-sm font-semibold rounded-full ${currentAgent.status === 'active'
-                                        ? 'bg-green-100 text-green-800'
-                                        : 'bg-gray-100 text-gray-800'
-                                        }`}>
-                                        {currentAgent.status === 'active' ? 'Active' : 'Inactive'}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-                    </CardContent>
-                </Card>
-
-                {/* Manager Information */}
-                {currentAgent.managerId && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Reporting Manager</CardTitle>
-                            <CardDescription>Your direct manager's information</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            {manager ? (
-                                <div className="grid md:grid-cols-2 gap-6">
-                                    <div className="flex items-start space-x-3">
-                                        <div className="bg-blue-100 p-2 rounded-lg">
-                                            <Users className="h-5 w-5 text-blue-600" />
-                                        </div>
-                                        <div>
-                                            <p className="text-sm text-gray-500">Manager Name</p>
-                                            <p className="font-semibold text-lg">{manager.name}</p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex items-start space-x-3">
-                                        <div className="bg-purple-100 p-2 rounded-lg">
-                                            <Shield className="h-5 w-5 text-purple-600" />
-                                        </div>
-                                        <div>
-                                            <p className="text-sm text-gray-500">Manager ID</p>
-                                            <p className="font-semibold">{manager.agentId}</p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex items-start space-x-3">
-                                        <div className="bg-green-100 p-2 rounded-lg">
-                                            <Mail className="h-5 w-5 text-green-600" />
-                                        </div>
-                                        <div>
-                                            <p className="text-sm text-gray-500">Manager Email</p>
-                                            <p className="font-semibold">{manager.email}</p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex items-start space-x-3">
-                                        <div className="bg-orange-100 p-2 rounded-lg">
-                                            <Phone className="h-5 w-5 text-orange-600" />
-                                        </div>
-                                        <div>
-                                            <p className="text-sm text-gray-500">Manager Phone</p>
-                                            <p className="font-semibold">{manager.phone || 'Not provided'}</p>
-                                        </div>
-                                    </div>
-                                </div>
-                            ) : loading ? (
-                                <div className="text-gray-500 py-4 text-center">Loading manager information...</div>
-                            ) : (
-                                <div className="text-amber-600 py-4 text-center">
-                                    Unable to load manager details (ID: {currentAgent.managerId})
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-                )}
-
-                {/* Account Info */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Account Information</CardTitle>
-                        <CardDescription>Account creation and last update details</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid md:grid-cols-2 gap-6">
-                            <div className="flex items-start space-x-3">
-                                <div className="bg-gray-100 p-2 rounded-lg">
-                                    <Calendar className="h-5 w-5 text-gray-600" />
-                                </div>
-                                <div>
-                                    <p className="text-sm text-gray-500">Account Created</p>
-                                    <p className="font-semibold">{formatDate(currentAgent.createdAt)}</p>
-                                </div>
-                            </div>
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
-        </AdminLayout>
+      <AdminLayout>
+        <PageContainer>
+          <LoadingState message="Loading profile..." />
+        </PageContainer>
+      </AdminLayout>
     );
+  }
+
+  if (!currentAgent) {
+    return (
+      <AdminLayout>
+        <PageContainer>
+          <AccessDeniedState
+            title="Profile Not Found"
+            description="Unable to load your profile. Please contact your administrator."
+          />
+        </PageContainer>
+      </AdminLayout>
+    );
+  }
+
+  return (
+    <AdminLayout>
+      <PageContainer maxWidth="lg">
+        <PageHeader
+          title="User Profile"
+          subtitle="Your personal details, role, and reporting hierarchy."
+          breadcrumbs={[{ label: 'Account' }, { label: 'User Profile' }]}
+          badge={<StatusBadge status={currentAgent.status} />}
+        />
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Profile Information</CardTitle>
+            <CardDescription>Personal and employment details</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Shield className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Agent ID</p>
+                  <p className="text-sm font-semibold">{currentAgent.agentId}</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-info-subtle text-info">
+                  <User className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Full Name</p>
+                  <p className="text-sm font-semibold">{currentAgent.name}</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-success-subtle text-success">
+                  <Mail className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground">Email Address</p>
+                  <p className="text-sm font-semibold break-all">{currentAgent.email}</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-warning-subtle text-warning">
+                  <Phone className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Phone Number</p>
+                  <p className="text-sm font-semibold">{currentAgent.phone || 'Not provided'}</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                  <Briefcase className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Role</p>
+                  <p className="text-sm font-semibold capitalize">{currentAgent.role}</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                  <Building className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Department</p>
+                  <p className="text-sm font-semibold">{currentAgent.department || 'Not assigned'}</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                  <Calendar className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Onboarding Date</p>
+                  <p className="text-sm font-semibold">{formatDate(currentAgent.joiningDate)}</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                  <Calendar className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Account Created</p>
+                  <p className="text-sm font-semibold">{formatDate(currentAgent.createdAt)}</p>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {currentAgent.managerId && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Reporting Manager</CardTitle>
+              <CardDescription>Direct manager contact details</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {manager ? (
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <Users className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Manager Name</p>
+                      <p className="text-sm font-semibold">{manager.name}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                      <Shield className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Manager ID</p>
+                      <p className="text-sm font-semibold">{manager.agentId || manager.id}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-success-subtle text-success">
+                      <Mail className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs text-muted-foreground">Manager Email</p>
+                      <p className="text-sm font-semibold break-all">{manager.email}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-warning-subtle text-warning">
+                      <Phone className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Manager Phone</p>
+                      <p className="text-sm font-semibold">{manager.phone || 'Not provided'}</p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Unable to load manager details (ID: {currentAgent.managerId}).
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </PageContainer>
+    </AdminLayout>
+  );
 }

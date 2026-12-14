@@ -1,13 +1,39 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AdminLayout } from '@/components/admin/AdminLayout';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getDatabaseInstance, isSuperUser } from '@/lib/firebase';
-import { ref, get, push, set, update, remove, child } from 'firebase/database';
-import { UserPlus, Pencil, Trash2, ShieldAlert, Shield } from 'lucide-react';
+import {
+  AccessDeniedState,
+  ConfirmationDialog,
+  DataTable,
+  DateField,
+  FormActions,
+  FormField,
+  FormSection,
+  PageContainer,
+  PageHeader,
+  StatusBadge,
+  type ColumnDef,
+} from '@/components/shared';
+import {
+  Button,
+  Card,
+  CardContent,
+  Checkbox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  IconButton,
+  Input,
+  Label,
+  NativeSelect,
+} from '@/components/ui';
 import { ADMIN_MODULES } from '@/config/modules';
+import { useAgent } from '@/hooks/useAgent';
+import { useToast } from '@/hooks/useToast';
+import { getDatabaseInstance } from '@/lib/firebase';
+import { ref, get, push, set, update, remove, child } from 'firebase/database';
+import { Pencil, Shield, Trash2, UserPlus } from 'lucide-react';
 
 interface AdminUser {
   id: string;
@@ -16,76 +42,38 @@ interface AdminUser {
   email: string;
   phone?: string;
   department?: string;
-  managerName?: string; // Manual input for director/manager name
+  managerName?: string;
   joiningDate?: string;
-  modules?: string[]; // Added modules
+  modules?: string[];
   status: 'active' | 'inactive';
   createdAt: string;
 }
 
 export function AdminUsers() {
+  const { isSuperAdmin, loading: agentLoading } = useAgent();
+  const toast = useToast();
+
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(false);
-  const [authorized, setAuthorized] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingAdmin, setEditingAdmin] = useState<AdminUser | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
 
-  // Form state
   const [formData, setFormData] = useState({
-    adminId: '', // Auto-generated with AG prefix
+    adminId: '',
     name: '',
     email: '',
     phone: '',
     department: '',
     managerName: '',
     joiningDate: new Date().toISOString().split('T')[0],
-    modules: [] as string[], // Default empty modules
+    modules: [] as string[],
     status: 'active' as 'active' | 'inactive',
   });
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    checkSuperUser();
-  }, []);
-
-  useEffect(() => {
-    if (isDialogOpen && !editingAdmin) {
-      generateNextAdminId();
-    }
-  }, [isDialogOpen]);
-
-  const generateNextAdminId = async () => {
-    const db = getDatabaseInstance();
-    if (!db) return;
-
-    try {
-      // Get global employee counter from settings
-      const counterRef = child(ref(db), 'settings/employeeCounter');
-      const counterSnap = await get(counterRef);
-      let nextNumber = 1;
-
-      if (counterSnap.exists()) {
-        nextNumber = (counterSnap.val().lastNumber || 0) + 1;
-      }
-
-      // Admin ID format: AG001, AG002, etc.
-      const paddedNumber = String(nextNumber).padStart(3, '0');
-      const newAdminId = `AG${paddedNumber}`;
-
-      setFormData(prev => ({ ...prev, adminId: newAdminId }));
-    } catch (error) {
-      console.error('Error generating admin ID:', error);
-    }
-  };
-
-  const checkSuperUser = async () => {
-    const ok = await isSuperUser((await import('firebase/auth')).getAuth()?.currentUser || null);
-    setAuthorized(ok);
-    if (ok) {
-      loadAdminUsers();
-    }
-  };
-
-  const loadAdminUsers = async () => {
+  const loadAdminUsers = useCallback(async () => {
     setLoading(true);
     const db = getDatabaseInstance();
     if (!db) {
@@ -96,45 +84,85 @@ export function AdminUsers() {
     try {
       const adminsRef = ref(db, 'adminUsers');
       const snapshot = await get(adminsRef);
-
       const adminsList: AdminUser[] = [];
 
       snapshot.forEach((childSnap) => {
-        const val = childSnap.val();
-        adminsList.push({ id: childSnap.key!, ...val } as AdminUser);
+        const val = childSnap.val() as Omit<AdminUser, 'id'>;
+        adminsList.push({ id: childSnap.key!, ...val });
       });
 
-      // Sort by createdAt desc if possible, otherwise by key/creation order?
-      // Assuming createdAt exists
       adminsList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
       setAdminUsers(adminsList);
     } catch (error) {
       console.error('Error loading admin users:', error);
-      alert('Failed to load admin users');
+      toast.error('Failed to load admin users');
     } finally {
       setLoading(false);
     }
+  }, [toast]);
+
+  const generateNextAdminId = useCallback(async () => {
+    const db = getDatabaseInstance();
+    if (!db) return;
+
+    try {
+      const counterRef = child(ref(db), 'settings/employeeCounter');
+      const counterSnap = await get(counterRef);
+      let nextNumber = 1;
+      if (counterSnap.exists()) {
+        nextNumber = ((counterSnap.val() as { lastNumber?: number }).lastNumber || 0) + 1;
+      }
+      const paddedNumber = String(nextNumber).padStart(3, '0');
+      setFormData((prev) => ({ ...prev, adminId: `AG${paddedNumber}` }));
+    } catch (error) {
+      console.error('Error generating admin ID:', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isSuperAdmin) {
+      void loadAdminUsers();
+    }
+  }, [isSuperAdmin, loadAdminUsers]);
+
+  useEffect(() => {
+    if (isDialogOpen && !editingAdmin) {
+      void generateNextAdminId();
+    }
+  }, [isDialogOpen, editingAdmin, generateNextAdminId]);
+
+  const resetForm = () => {
+    setFormData({
+      adminId: '',
+      name: '',
+      email: '',
+      phone: '',
+      department: '',
+      managerName: '',
+      joiningDate: new Date().toISOString().split('T')[0],
+      modules: [],
+      status: 'active',
+    });
+    setFormErrors({});
+    setEditingAdmin(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!formData.adminId || !formData.name || !formData.email) {
-      alert('Please fill in all required fields');
-      return;
+    const errs: Record<string, string> = {};
+    if (!formData.adminId.trim()) errs.adminId = 'Admin ID is required';
+    if (!formData.name.trim()) errs.name = 'Full name is required';
+    if (!formData.email.trim()) errs.email = 'Email is required';
+    if (!editingAdmin && adminUsers.some((admin) => admin.adminId === formData.adminId)) {
+      errs.adminId = `Admin ID ${formData.adminId} already exists`;
     }
-
-    // Check for duplicate admin ID
-    if (!editingAdmin && adminUsers.some(admin => admin.adminId === formData.adminId)) {
-      alert(`Admin ID ${formData.adminId} already exists`);
-      return;
-    }
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) return;
 
     const db = getDatabaseInstance();
     if (!db) return;
 
-    setLoading(true);
+    setSaving(true);
     try {
       const adminData = {
         ...formData,
@@ -144,34 +172,29 @@ export function AdminUsers() {
 
       if (editingAdmin) {
         await update(ref(db, `adminUsers/${editingAdmin.id}`), adminData);
-        alert('Admin user updated successfully!');
+        toast.success('Admin user updated');
       } else {
         const adminsRef = ref(db, 'adminUsers');
         const newAdminRef = push(adminsRef);
+        await set(newAdminRef, { ...adminData, createdAt: new Date().toISOString() });
 
-        await set(newAdminRef, {
-          ...adminData,
-          createdAt: new Date().toISOString(),
-        });
-
-        // Increment global employee counter
         const counterRef = child(ref(db), 'settings/employeeCounter');
         const counterSnap = await get(counterRef);
-        const currentNumber = counterSnap.exists() ? (counterSnap.val().lastNumber || 0) : 0;
-
+        const currentNumber = counterSnap.exists()
+          ? (counterSnap.val() as { lastNumber?: number }).lastNumber || 0
+          : 0;
         await update(counterRef, { lastNumber: currentNumber + 1 });
-
-        alert('Admin user added successfully!');
+        toast.success('Admin user created');
       }
 
       setIsDialogOpen(false);
       resetForm();
-      loadAdminUsers();
+      void loadAdminUsers();
     } catch (error) {
       console.error('Error saving admin user:', error);
-      alert('Failed to save admin user');
+      toast.error('Failed to save admin user');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
@@ -188,308 +211,347 @@ export function AdminUsers() {
       modules: admin.modules || [],
       status: admin.status,
     });
+    setFormErrors({});
     setIsDialogOpen(true);
   };
 
-  const handleDelete = async (admin: AdminUser) => {
-    if (!confirm(`Are you sure you want to delete ${admin.name}?`)) return;
-
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
     const db = getDatabaseInstance();
     if (!db) return;
 
-    setLoading(true);
+    setSaving(true);
     try {
-      await remove(ref(db, `adminUsers/${admin.id}`));
-      alert('Admin user deleted successfully!');
-      loadAdminUsers();
+      await remove(ref(db, `adminUsers/${deleteTarget.id}`));
+      toast.success('Admin user deleted');
+      setDeleteTarget(null);
+      void loadAdminUsers();
     } catch (error) {
       console.error('Error deleting admin user:', error);
-      alert('Failed to delete admin user');
+      toast.error('Failed to delete admin user');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const resetForm = () => {
-    setFormData({
-      adminId: '',
-      name: '',
-      email: '',
-      phone: '',
-      department: '',
-      managerName: '',
-      joiningDate: new Date().toISOString().split('T')[0],
-      modules: [],
-      status: 'active',
-    });
-    setEditingAdmin(null);
-  };
+  const columns: ColumnDef<AdminUser>[] = [
+    {
+      id: 'adminId',
+      header: 'Admin ID',
+      sortable: true,
+      accessor: (a) => a.adminId,
+      cell: (admin) => (
+        <div className="flex items-center gap-2 font-medium">
+          <Shield className="h-4 w-4 text-primary shrink-0" />
+          <span>{admin.adminId}</span>
+        </div>
+      ),
+    },
+    {
+      id: 'name',
+      header: 'Name',
+      sortable: true,
+      accessor: (a) => a.name,
+      cell: (admin) => (
+        <div>
+          <p className="font-medium text-foreground">{admin.name}</p>
+          <p className="text-xs text-muted-foreground">{admin.email}</p>
+        </div>
+      ),
+    },
+    {
+      id: 'phone',
+      header: 'Phone',
+      hideable: true,
+      cell: (admin) => <span className="text-muted-foreground">{admin.phone || '-'}</span>,
+    },
+    {
+      id: 'managerName',
+      header: 'Manager / Director',
+      hideable: true,
+      cell: (admin) => <span className="text-muted-foreground">{admin.managerName || '-'}</span>,
+    },
+    {
+      id: 'department',
+      header: 'Department',
+      hideable: true,
+      cell: (admin) => <span className="text-muted-foreground">{admin.department || '-'}</span>,
+    },
+    {
+      id: 'modules',
+      header: 'Modules',
+      hideable: true,
+      cell: (admin) => (
+        <span className="text-xs text-muted-foreground">
+          {admin.modules?.length ? `${admin.modules.length} assigned` : 'None'}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      accessor: (a) => a.status,
+      cell: (admin) => <StatusBadge status={admin.status} />,
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      cell: (admin) => (
+        <div className="flex justify-end gap-1">
+          <IconButton aria-label={`Edit ${admin.name}`} size="sm" onClick={() => handleEdit(admin)}>
+            <Pencil className="h-4 w-4" />
+          </IconButton>
+          <IconButton
+            aria-label={`Delete ${admin.name}`}
+            size="sm"
+            className="text-destructive hover:bg-destructive/10"
+            onClick={() => setDeleteTarget(admin)}
+          >
+            <Trash2 className="h-4 w-4" />
+          </IconButton>
+        </div>
+      ),
+    },
+  ];
 
-  if (!authorized) {
+  if (!agentLoading && !isSuperAdmin) {
     return (
       <AdminLayout>
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 flex flex-col items-center justify-center py-20">
-          <ShieldAlert className="h-12 w-12 text-red-500 mb-4" />
-          <h2 className="text-2xl font-bold mb-2">Access Denied</h2>
-          <p className="text-gray-600">You must be a superuser to manage admin accounts.</p>
-        </div>
+        <PageContainer>
+          <AccessDeniedState description="You must be a SuperAdmin to manage admin user accounts." />
+        </PageContainer>
       </AdminLayout>
     );
   }
 
   return (
     <AdminLayout>
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900">Admin User Management</h1>
-            <p className="text-gray-600 mt-1">Manage admin users and their access credentials</p>
-          </div>
+      <PageContainer>
+        <PageHeader
+          title="Admin User Management"
+          subtitle="Manage administrator accounts, status, and module-level permissions."
+          breadcrumbs={[{ label: 'Organization' }, { label: 'Admin Users' }]}
+          primaryAction={
+            <Button
+              size="sm"
+              onClick={() => {
+                resetForm();
+                setIsDialogOpen(true);
+              }}
+            >
+              <UserPlus className="h-4 w-4" />
+              Add Admin User
+            </Button>
+          }
+        />
 
-          <Dialog open={isDialogOpen} onOpenChange={(open: boolean) => {
-            setIsDialogOpen(open);
-            if (!open) resetForm();
-          }}>
-            <DialogTrigger asChild>
-              <Button>
-                <UserPlus className="h-4 w-4 mr-2" />
-                Add Admin User
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>{editingAdmin ? 'Edit Admin User' : 'Add New Admin User'}</DialogTitle>
-                <DialogDescription>
-                  {editingAdmin ? 'Update admin user information' : 'Add a new admin user to the system'}
-                </DialogDescription>
-              </DialogHeader>
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="grid md:grid-cols-2 gap-4">
+        <DataTable
+          data={adminUsers}
+          columns={columns}
+          getRowId={(a) => a.id}
+          loading={loading || agentLoading}
+          enableColumnVisibility
+          emptyTitle="No admin users found"
+          emptyDescription="Add an administrator account and assign permitted modules."
+          emptyAction={
+            <Button
+              size="sm"
+              onClick={() => {
+                resetForm();
+                setIsDialogOpen(true);
+              }}
+            >
+              <UserPlus className="h-4 w-4" />
+              Add Admin User
+            </Button>
+          }
+          mobileCardRenderer={(admin) => (
+            <Card>
+              <CardContent className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
                   <div>
-                    <Label htmlFor="adminId">Admin ID *</Label>
-                    <input
-                      id="adminId"
-                      type="text"
-                      required
-                      value={formData.adminId}
-                      readOnly
-                      className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md bg-gray-100 cursor-not-allowed"
-                      placeholder="Auto-generated"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">Auto-generated (Format: AG001, AG002...)</p>
+                    <p className="font-semibold text-sm">{admin.name}</p>
+                    <p className="text-xs text-muted-foreground">{admin.adminId} • {admin.email}</p>
                   </div>
-
-                  <div>
-                    <Label htmlFor="name">Full Name *</Label>
-                    <input
-                      id="name"
-                      type="text"
-                      required
-                      value={formData.name}
-                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                      className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="John Doe"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="email">Email *</Label>
-                    <input
-                      id="email"
-                      type="email"
-                      required
-                      value={formData.email}
-                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                      className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="admin@example.com"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">Must be a valid Google account</p>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="phone">Phone</Label>
-                    <input
-                      id="phone"
-                      type="tel"
-                      value={formData.phone}
-                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                      className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="+91 1234567890"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="managerName">Manager/Director Name</Label>
-                    <input
-                      id="managerName"
-                      type="text"
-                      value={formData.managerName}
-                      onChange={(e) => setFormData({ ...formData, managerName: e.target.value })}
-                      className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="Enter manager or director name"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">Manually enter if not in system</p>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="department">Department</Label>
-                    <input
-                      id="department"
-                      type="text"
-                      value={formData.department}
-                      onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-                      className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="Administration"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="joiningDate">Joining Date *</Label>
-                    <input
-                      id="joiningDate"
-                      type="date"
-                      required
-                      value={formData.joiningDate}
-                      onChange={(e) => setFormData({ ...formData, joiningDate: e.target.value })}
-                      className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="status">Status *</Label>
-                    <select
-                      id="status"
-                      required
-                      value={formData.status}
-                      onChange={(e) => setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })}
-                      className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  <StatusBadge status={admin.status} />
+                </div>
+                <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs text-muted-foreground">
+                  <span>{admin.modules?.length || 0} modules</span>
+                  <div className="flex gap-1">
+                    <IconButton aria-label="Edit admin" size="sm" onClick={() => handleEdit(admin)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </IconButton>
+                    <IconButton
+                      aria-label="Delete admin"
+                      size="sm"
+                      className="text-destructive"
+                      onClick={() => setDeleteTarget(admin)}
                     >
-                      <option value="inactive">Inactive</option>
-                    </select>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </IconButton>
                   </div>
-
-                  <div className="md:col-span-2">
-                    <Label className="mb-2 block">Assigned Modules</Label>
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 border p-4 rounded-md bg-gray-50">
-                      {ADMIN_MODULES.filter(m => m.id !== 'superadmin').map((module) => (
-                        <div key={module.id} className="flex items-start space-x-2">
-                          <input
-                            type="checkbox"
-                            id={`module-${module.id}`}
-                            checked={formData.modules?.includes(module.id)}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              setFormData(prev => ({
-                                ...prev,
-                                modules: checked
-                                  ? [...(prev.modules || []), module.id]
-                                  : (prev.modules || []).filter(id => id !== module.id)
-                              }));
-                            }}
-                            className="mt-1 h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                          />
-                          <Label htmlFor={`module-${module.id}`} className="text-sm font-normal cursor-pointer leading-tight">
-                            {module.label}
-                          </Label>
-                        </div>
-                      ))}
-                    </div>
-                    <p className="text-xs text-gray-500 mt-2">Select the modules this admin is allowed to access.</p>
-                  </div>
-
-
                 </div>
+              </CardContent>
+            </Card>
+          )}
+        />
 
-                <div className="flex justify-end gap-2 pt-4">
-                  <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" disabled={loading}>
-                    {loading ? 'Saving...' : editingAdmin ? 'Update Admin' : 'Add Admin'}
-                  </Button>
+        <Dialog
+          open={isDialogOpen}
+          onOpenChange={(open) => {
+            if (!saving) {
+              setIsDialogOpen(open);
+              if (!open) resetForm();
+            }
+          }}
+        >
+          <DialogContent className="max-w-2xl" preventDismiss={saving}>
+            <DialogHeader>
+              <DialogTitle>{editingAdmin ? 'Edit Admin User' : 'Add New Admin User'}</DialogTitle>
+              <DialogDescription>
+                {editingAdmin ? 'Update administrator account and module permissions.' : 'Create a new administrator account with module-level RBAC.'}
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+              <FormSection title="Account Details">
+                <FormField
+                  label="Admin ID"
+                  htmlFor="adminId"
+                  required
+                  error={formErrors.adminId}
+                  description="Auto-generated (Format: AG001, AG002...)"
+                >
+                  <Input id="adminId" value={formData.adminId} readOnly className="bg-muted" />
+                </FormField>
+                <FormField label="Full Name" htmlFor="admin-name" required error={formErrors.name}>
+                  <Input
+                    id="admin-name"
+                    value={formData.name}
+                    error={Boolean(formErrors.name)}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    placeholder="John Doe"
+                  />
+                </FormField>
+                <FormField
+                  label="Email"
+                  htmlFor="admin-email"
+                  required
+                  error={formErrors.email}
+                  description="Must be a valid Google account"
+                >
+                  <Input
+                    id="admin-email"
+                    type="email"
+                    value={formData.email}
+                    error={Boolean(formErrors.email)}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="admin@example.com"
+                  />
+                </FormField>
+                <FormField label="Phone" htmlFor="admin-phone">
+                  <Input
+                    id="admin-phone"
+                    type="tel"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    placeholder="+91 9876543210"
+                  />
+                </FormField>
+                <FormField label="Manager / Director Name" htmlFor="admin-manager">
+                  <Input
+                    id="admin-manager"
+                    value={formData.managerName}
+                    onChange={(e) => setFormData({ ...formData, managerName: e.target.value })}
+                    placeholder="Director or manager name"
+                  />
+                </FormField>
+                <FormField label="Department" htmlFor="admin-dept">
+                  <Input
+                    id="admin-dept"
+                    value={formData.department}
+                    onChange={(e) => setFormData({ ...formData, department: e.target.value })}
+                    placeholder="Administration"
+                  />
+                </FormField>
+                <FormField label="Joining Date" htmlFor="admin-joining" required>
+                  <DateField
+                    id="admin-joining"
+                    required
+                    value={formData.joiningDate}
+                    onChange={(e) => setFormData({ ...formData, joiningDate: e.target.value })}
+                  />
+                </FormField>
+                <FormField label="Status" htmlFor="admin-status" required>
+                  <NativeSelect
+                    id="admin-status"
+                    value={formData.status}
+                    onChange={(e) =>
+                      setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })
+                    }
+                  >
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </NativeSelect>
+                </FormField>
+              </FormSection>
+
+              <div className="space-y-2 border-t border-border pt-4">
+                <Label>Assigned Modules</Label>
+                <p className="text-xs text-muted-foreground">
+                  Select which modules this administrator is permitted to access.
+                </p>
+                <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-border bg-muted/30 p-4 sm:grid-cols-2 md:grid-cols-3">
+                  {ADMIN_MODULES.filter((m) => m.id !== 'superadmin').map((module) => {
+                    const checked = formData.modules.includes(module.id);
+                    return (
+                      <label
+                        key={module.id}
+                        className="flex items-center gap-2.5 text-sm cursor-pointer select-none"
+                      >
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(isChecked) => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              modules: isChecked
+                                ? [...prev.modules, module.id]
+                                : prev.modules.filter((id) => id !== module.id),
+                            }));
+                          }}
+                        />
+                        <span>{module.label}</span>
+                      </label>
+                    );
+                  })}
                 </div>
-              </form>
-            </DialogContent>
-          </Dialog>
-        </div>
+              </div>
 
-        {/* Admin Users List */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Admin Users</CardTitle>
-            <CardDescription>Manage all admin user accounts and their details</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {loading && adminUsers.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">Loading admin users...</div>
-            ) : adminUsers.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">
-                No admin users found. Click "Add Admin User" to get started.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-gray-50 border-b">
-                    <tr>
-                      <th className="px-4 py-3 text-left font-medium text-gray-600">Admin ID</th>
-                      <th className="px-4 py-3 text-left font-medium text-gray-600">Name</th>
-                      <th className="px-4 py-3 text-left font-medium text-gray-600">Email</th>
-                      <th className="px-4 py-3 text-left font-medium text-gray-600">Phone</th>
-                      <th className="px-4 py-3 text-left font-medium text-gray-600">Manager/Director</th>
-                      <th className="px-4 py-3 text-left font-medium text-gray-600">Department</th>
-                      <th className="px-4 py-3 text-left font-medium text-gray-600">Status</th>
-                      <th className="px-4 py-3 text-right font-medium text-gray-600">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {adminUsers.map((admin) => (
-                      <tr key={admin.id} className="hover:bg-gray-50">
-                        <td className="px-4 py-3 font-medium">
-                          <div className="flex items-center">
-                            <Shield className="h-4 w-4 text-red-500 mr-2" />
-                            {admin.adminId}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 font-medium">{admin.name}</td>
-                        <td className="px-4 py-3 text-gray-600">{admin.email}</td>
-                        <td className="px-4 py-3 text-gray-600">{admin.phone || '-'}</td>
-                        <td className="px-4 py-3 text-gray-600">{admin.managerName || '-'}</td>
-                        <td className="px-4 py-3 text-gray-600">{admin.department || '-'}</td>
-                        <td className="px-4 py-3">
-                          <span className={`inline-flex px-2 py-1 text-xs rounded-full ${admin.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'
-                            }`}>
-                            {admin.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="flex justify-end gap-2">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleEdit(admin)}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-red-500 hover:text-red-700"
-                              onClick={() => handleDelete(admin)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+              <FormActions>
+                <Button variant="outline" onClick={() => setIsDialogOpen(false)} disabled={saving}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={saving}>
+                  {editingAdmin ? 'Update Admin' : 'Add Admin'}
+                </Button>
+              </FormActions>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        <ConfirmationDialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => !open && setDeleteTarget(null)}
+          title="Delete Admin User"
+          description={`Are you sure you want to delete ${deleteTarget?.name || 'this admin user'}? This action cannot be undone.`}
+          confirmLabel="Delete"
+          variant="destructive"
+          loading={saving}
+          onConfirm={confirmDelete}
+        />
+      </PageContainer>
     </AdminLayout>
   );
 }

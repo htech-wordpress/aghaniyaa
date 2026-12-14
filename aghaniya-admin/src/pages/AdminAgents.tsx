@@ -1,711 +1,658 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminLayout } from '@/components/admin/AdminLayout';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getDatabaseInstance, isSuperUser } from '@/lib/firebase';
+import {
+  ConfirmationDialog,
+  DataTable,
+  DateField,
+  FormActions,
+  FormField,
+  FormSection,
+  MetricCard,
+  PageContainer,
+  PageHeader,
+  StatusBadge,
+  type ColumnDef,
+} from '@/components/shared';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  IconButton,
+  Input,
+  NativeSelect,
+  Progress,
+} from '@/components/ui';
+import { useAgent } from '@/hooks/useAgent';
+import { useToast } from '@/hooks/useToast';
+import { getDatabaseInstance } from '@/lib/firebase';
 import { ref, get, push, set, remove, child, update } from 'firebase/database';
-import { UserPlus, Pencil, Trash2, Users, Shield, Briefcase, AlertCircle } from 'lucide-react';
+import { AlertCircle, Briefcase, CheckCircle2, Pencil, Shield, Trash2, UserPlus, Users } from 'lucide-react';
 
-interface Agent {
-    id: string;
-    agentId: string;
-    name: string;
-    email: string;
-    role: 'admin' | 'manager' | 'agent';
-    employmentType: 'aghaniya' | 'contract' | 'others';
-    managerId?: string;
-    phone?: string;
-    department?: string;
-    joiningDate?: string;
-    status: 'active' | 'inactive';
-    createdAt: string;
+interface AgentRecord {
+  id: string;
+  agentId: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'manager' | 'agent';
+  employmentType: 'aghaniya' | 'contract' | 'others';
+  managerId?: string;
+  phone?: string;
+  department?: string;
+  joiningDate?: string;
+  status: 'active' | 'inactive';
+  createdAt: string;
 }
 
-// Role is always 'agent' - no dropdown needed
-
 export function AdminAgents() {
-    const [agents, setAgents] = useState<Agent[]>([]);
-    const [adminUsers, setAdminUsers] = useState<{ id: string; adminId: string; name: string; email: string; }[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [isDialogOpen, setIsDialogOpen] = useState(false);
-    const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
-    const [maxAgents, setMaxAgents] = useState<number>(100);
-    const [agentLimitEnabled, setAgentLimitEnabled] = useState<boolean>(true);
-    const [isSuper, setIsSuper] = useState<boolean>(false);
+  const { isSuperAdmin } = useAgent();
+  const toast = useToast();
 
+  const [agents, setAgents] = useState<AgentRecord[]>([]);
+  const [adminUsers, setAdminUsers] = useState<{ id: string; adminId: string; name: string; email: string }[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [editingAgent, setEditingAgent] = useState<AgentRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AgentRecord | null>(null);
 
+  const [maxAgents, setMaxAgents] = useState<number>(100);
+  const [agentLimitEnabled, setAgentLimitEnabled] = useState<boolean>(true);
 
-    // Form state
-    const [formData, setFormData] = useState({
-        agentId: '', // Auto-generated based on employmentType
-        name: '',
-        email: '',
-        role: 'agent' as 'admin' | 'manager' | 'agent',
-        employmentType: 'aghaniya' as 'aghaniya' | 'contract' | 'others',
-        managerId: '',
-        phone: '',
-        department: '',
-        joiningDate: new Date().toISOString().split('T')[0],
-        status: 'active' as 'active' | 'inactive',
+  const [formData, setFormData] = useState({
+    agentId: '',
+    name: '',
+    email: '',
+    role: 'agent' as 'admin' | 'manager' | 'agent',
+    employmentType: 'aghaniya' as 'aghaniya' | 'contract' | 'others',
+    managerId: '',
+    phone: '',
+    department: '',
+    joiningDate: new Date().toISOString().split('T')[0],
+    status: 'active' as 'active' | 'inactive',
+  });
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+
+  const loadAgents = useCallback(async () => {
+    setLoading(true);
+    const db = getDatabaseInstance();
+    if (!db) {
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const snapshot = await get(ref(db, 'agents'));
+      const agentsList: AgentRecord[] = [];
+      snapshot.forEach((childSnap) => {
+        agentsList.push({ id: childSnap.key!, ...(childSnap.val() as Omit<AgentRecord, 'id'>) });
+      });
+      agentsList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      setAgents(agentsList);
+    } catch (error) {
+      console.error('Error loading agents:', error);
+      toast.error('Failed to load agents');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  const loadAdminUsers = useCallback(async () => {
+    const db = getDatabaseInstance();
+    if (!db) return;
+
+    try {
+      const snapshot = await get(ref(db, 'adminUsers'));
+      const list: { id: string; adminId: string; name: string; email: string }[] = [];
+      snapshot.forEach((childSnap) => {
+        const data = childSnap.val() as { status?: string; adminId?: string; name?: string; email?: string };
+        if (data.status === 'active') {
+          list.push({
+            id: childSnap.key!,
+            adminId: data.adminId || '',
+            name: data.name || '',
+            email: data.email || '',
+          });
+        }
+      });
+      setAdminUsers(list);
+    } catch (error) {
+      console.error('Error loading admin users:', error);
+    }
+  }, []);
+
+  const loadSystemSettings = useCallback(async () => {
+    const db = getDatabaseInstance();
+    if (!db) return;
+    try {
+      const systemSnap = await get(child(ref(db), 'settings/system'));
+      if (systemSnap.exists()) {
+        const data = systemSnap.val() as { maxAgents?: number; enableAgentLimit?: boolean };
+        setMaxAgents(data.maxAgents || 100);
+        setAgentLimitEnabled(data.enableAgentLimit !== false);
+      }
+    } catch (error) {
+      console.error('Error loading system settings:', error);
+    }
+  }, []);
+
+  const generateNextAgentId = useCallback(async (employmentType: 'aghaniya' | 'contract' | 'others') => {
+    const db = getDatabaseInstance();
+    if (!db) return;
+    try {
+      const counterSnap = await get(child(ref(db), 'settings/employeeCounter'));
+      let nextNumber = 1;
+      if (counterSnap.exists()) {
+        nextNumber = ((counterSnap.val() as { lastNumber?: number }).lastNumber || 0) + 1;
+      }
+      const prefix = employmentType === 'contract' ? 'AG0CT' : employmentType === 'others' ? 'AG0OT' : 'AG0';
+      const paddedNumber = String(nextNumber).padStart(3, '0');
+      setFormData((prev) => ({ ...prev, agentId: `${prefix}${paddedNumber}` }));
+    } catch (error) {
+      console.error('Error generating agent ID:', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAgents();
+    void loadAdminUsers();
+    void loadSystemSettings();
+  }, [loadAgents, loadAdminUsers, loadSystemSettings]);
+
+  useEffect(() => {
+    if (isDialogOpen && !editingAgent) {
+      void generateNextAgentId(formData.employmentType);
+    }
+  }, [isDialogOpen, editingAgent, formData.employmentType, generateNextAgentId]);
+
+  const resetForm = () => {
+    setFormData({
+      agentId: '',
+      name: '',
+      email: '',
+      role: 'agent',
+      employmentType: 'aghaniya',
+      managerId: '',
+      phone: '',
+      department: '',
+      joiningDate: new Date().toISOString().split('T')[0],
+      status: 'active',
     });
+    setFormErrors({});
+    setEditingAgent(null);
+  };
 
-    useEffect(() => {
-        checkSuperUser();
-        loadAgents();
-        loadAdminUsers();
-        loadSystemSettings();
-    }, []);
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!formData.agentId.trim()) errs.agentId = 'Agent ID is required';
+    if (!formData.name.trim()) errs.name = 'Full name is required';
+    if (!formData.email.trim()) errs.email = 'Email is required';
+    if (formData.role !== 'admin' && !formData.managerId) {
+      errs.managerId = 'Manager assignment is mandatory';
+    }
+    if (!editingAgent && agents.some((a) => a.agentId === formData.agentId)) {
+      errs.agentId = 'Agent ID already exists';
+    }
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) return;
 
-    useEffect(() => {
-        if (isDialogOpen && !editingAgent) {
-            generateNextAgentId();
-        }
-    }, [isDialogOpen, formData.employmentType]);
+    if (!editingAgent && agentLimitEnabled && !isSuperAdmin && agents.length >= maxAgents) {
+      toast.error('Agent limit reached', `Maximum limit of ${maxAgents} agents reached. Contact a SuperAdmin.`);
+      return;
+    }
 
-    const checkSuperUser = async () => {
-        const ok = await isSuperUser((await import('firebase/auth')).getAuth()?.currentUser || null);
-        setIsSuper(ok);
-    };
+    const db = getDatabaseInstance();
+    if (!db) return;
 
-    const loadAgents = async () => {
-        setLoading(true);
-        const db = getDatabaseInstance();
-        if (!db) {
-            console.error('Database not initialized');
-            setLoading(false);
-            return;
-        }
+    setSaving(true);
+    try {
+      const agentData = {
+        ...formData,
+        managerId: formData.managerId || null,
+        createdAt: editingAgent?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
 
-        try {
-            const agentsRef = ref(db, 'agents');
-            // We fetch all and sort in memory
-            const snapshot = await get(agentsRef);
-            const agentsList: Agent[] = [];
+      if (editingAgent) {
+        await update(ref(db, `agents/${editingAgent.id}`), agentData);
+        toast.success('Agent updated');
+      } else {
+        const newAgentRef = push(ref(db, 'agents'));
+        await set(newAgentRef, { ...agentData, createdAt: new Date().toISOString() });
 
-            snapshot.forEach((childSnap) => {
-                agentsList.push({ id: childSnap.key!, ...childSnap.val() } as Agent);
-            });
+        const counterRef = child(ref(db), 'settings/employeeCounter');
+        const counterSnap = await get(counterRef);
+        const currentNumber = counterSnap.exists()
+          ? (counterSnap.val() as { lastNumber?: number }).lastNumber || 0
+          : 0;
+        await update(counterRef, { lastNumber: currentNumber + 1 });
+        toast.success('Agent added');
+      }
 
-            // Sort by createdAt desc
-            agentsList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      setIsDialogOpen(false);
+      resetForm();
+      void loadAgents();
+    } catch (error) {
+      console.error('Error saving agent:', error);
+      toast.error('Failed to save agent');
+    } finally {
+      setSaving(false);
+    }
+  };
 
-            setAgents(agentsList);
-        } catch (error) {
-            console.error('Error loading agents:', error);
-            alert('Failed to load agents');
-        } finally {
-            setLoading(false);
-        }
-    };
+  const handleEdit = (agent: AgentRecord) => {
+    setEditingAgent(agent);
+    setFormData({
+      agentId: agent.agentId,
+      name: agent.name,
+      email: agent.email,
+      role: agent.role,
+      employmentType: agent.employmentType || 'aghaniya',
+      managerId: agent.managerId || '',
+      phone: agent.phone || '',
+      department: agent.department || '',
+      joiningDate: agent.joiningDate || new Date().toISOString().split('T')[0],
+      status: agent.status,
+    });
+    setFormErrors({});
+    setIsDialogOpen(true);
+  };
 
-    const loadAdminUsers = async () => {
-        const db = getDatabaseInstance();
-        if (!db) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const db = getDatabaseInstance();
+    if (!db) return;
 
-        try {
-            const adminUsersRef = ref(db, 'adminUsers');
-            const snapshot = await get(adminUsersRef);
-            const adminUsersList: { id: string; adminId: string; name: string; email: string; }[] = [];
+    setSaving(true);
+    try {
+      await remove(ref(db, `agents/${deleteTarget.id}`));
+      toast.success('Agent deleted');
+      setDeleteTarget(null);
+      void loadAgents();
+    } catch (error) {
+      console.error('Error deleting agent:', error);
+      toast.error('Failed to delete agent');
+    } finally {
+      setSaving(false);
+    }
+  };
 
-            snapshot.forEach((childSnap) => {
-                const data = childSnap.val();
-                if (data.status === 'active') {
-                    adminUsersList.push({
-                        id: childSnap.key!,
-                        adminId: data.adminId,
-                        name: data.name,
-                        email: data.email,
-                    });
-                }
-            });
+  const getManagerName = useCallback(
+    (managerId?: string) => {
+      if (!managerId) return 'N/A';
+      const fromAgents = agents.find((a) => a.id === managerId);
+      if (fromAgents) return `${fromAgents.name} (${fromAgents.agentId})`;
+      const fromAdmins = adminUsers.find((a) => a.id === managerId);
+      if (fromAdmins) return `${fromAdmins.name} (${fromAdmins.adminId})`;
+      return 'Not Assigned';
+    },
+    [agents, adminUsers]
+  );
 
-            setAdminUsers(adminUsersList);
-        } catch (error) {
-            console.error('Error loading admin users:', error);
-        }
-    };
+  const potentialManagers = useMemo(
+    () =>
+      [
+        ...agents.map((a) => ({ id: a.id, name: a.name, identifier: a.agentId, type: 'Agent' })),
+        ...adminUsers.map((au) => ({ id: au.id, name: au.name, identifier: au.adminId, type: 'Admin' })),
+      ].filter((m) => m.id !== editingAgent?.id),
+    [agents, adminUsers, editingAgent?.id]
+  );
 
-    const generateNextAgentId = async () => {
-        const db = getDatabaseInstance();
-        if (!db) return;
+  const limitReached = agentLimitEnabled && agents.length >= maxAgents;
 
-        try {
-            // Get global employee counter from settings
-            const counterRef = child(ref(db), 'settings/employeeCounter');
-            const counterSnap = await get(counterRef);
+  const columns: ColumnDef<AgentRecord>[] = [
+    {
+      id: 'agentId',
+      header: 'Agent ID',
+      sortable: true,
+      accessor: (a) => a.agentId,
+      cell: (agent) => <span className="font-medium text-foreground">{agent.agentId}</span>,
+    },
+    {
+      id: 'name',
+      header: 'Agent',
+      sortable: true,
+      accessor: (a) => a.name,
+      cell: (agent) => (
+        <div>
+          <p className="font-medium text-foreground">{agent.name}</p>
+          <p className="text-xs text-muted-foreground">{agent.email}</p>
+        </div>
+      ),
+    },
+    {
+      id: 'role',
+      header: 'Role',
+      sortable: true,
+      accessor: (a) => a.role,
+      cell: (agent) => (
+        <Badge
+          variant={agent.role === 'admin' ? 'destructive' : agent.role === 'manager' ? 'purple' : 'info'}
+          className="capitalize"
+        >
+          {agent.role}
+        </Badge>
+      ),
+    },
+    {
+      id: 'manager',
+      header: 'Manager',
+      hideable: true,
+      cell: (agent) => <span className="text-muted-foreground">{getManagerName(agent.managerId)}</span>,
+    },
+    {
+      id: 'department',
+      header: 'Department',
+      hideable: true,
+      cell: (agent) => <span className="text-muted-foreground">{agent.department || '-'}</span>,
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      accessor: (a) => a.status,
+      cell: (agent) => <StatusBadge status={agent.status} />,
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      cell: (agent) => (
+        <div className="flex justify-end gap-1">
+          <IconButton aria-label={`Edit ${agent.name}`} size="sm" onClick={() => handleEdit(agent)}>
+            <Pencil className="h-4 w-4" />
+          </IconButton>
+          <IconButton
+            aria-label={`Delete ${agent.name}`}
+            size="sm"
+            className="text-destructive hover:bg-destructive/10"
+            onClick={() => setDeleteTarget(agent)}
+          >
+            <Trash2 className="h-4 w-4" />
+          </IconButton>
+        </div>
+      ),
+    },
+  ];
 
-            let nextNumber = 1;
-            if (counterSnap.exists()) {
-                nextNumber = (counterSnap.val().lastNumber || 0) + 1;
-            }
+  return (
+    <AdminLayout>
+      <PageContainer>
+        <PageHeader
+          title="Agent Management"
+          subtitle="Manage DSA agents, employment categories, and reporting managers."
+          breadcrumbs={[{ label: 'Organization' }, { label: 'Agents' }]}
+          primaryAction={
+            <Button
+              size="sm"
+              disabled={limitReached && !isSuperAdmin}
+              onClick={() => {
+                resetForm();
+                setIsDialogOpen(true);
+              }}
+            >
+              <UserPlus className="h-4 w-4" />
+              {limitReached && !isSuperAdmin ? `Limit Reached (${maxAgents})` : 'Add Agent'}
+            </Button>
+          }
+        />
 
-            // Generate ID based on employment type
-            let prefix = '';
-            switch (formData.employmentType) {
-                case 'aghaniya':
-                    prefix = 'AG0';
-                    break;
-                case 'contract':
-                    prefix = 'AG0CT';
-                    break;
-                case 'others':
-                    prefix = 'AG0OT';
-                    break;
-            }
-
-            const paddedNumber = String(nextNumber).padStart(3, '0');
-            const newAgentId = `${prefix}${paddedNumber}`;
-
-            setFormData(prev => ({ ...prev, agentId: newAgentId }));
-        } catch (error) {
-            console.error('Error generating agent ID:', error);
-        }
-    };
-
-    const loadSystemSettings = async () => {
-        const db = getDatabaseInstance();
-        if (!db) return;
-
-        try {
-            const systemRef = child(ref(db), 'settings/system');
-            const systemSnap = await get(systemRef);
-            if (systemSnap.exists()) {
-                const data = systemSnap.val();
-                setMaxAgents(data.maxAgents || 100);
-                setAgentLimitEnabled(data.enableAgentLimit !== false);
-            }
-        } catch (error) {
-            console.error('Error loading system settings:', error);
-        }
-    };
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-
-        // Validation
-        if (!formData.agentId || !formData.name || !formData.email) {
-            alert('Please fill in all required fields');
-            return;
-        }
-
-        // Validate manager assignment (mandatory for non-admin roles)
-        if (formData.role !== 'admin' && !formData.managerId) {
-            alert('Manager assignment is mandatory for Managers and Agents');
-            return;
-        }
-
-        // Check agent limit for new agents (SuperAdmins can bypass the limit)
-        if (!editingAgent && agentLimitEnabled && !isSuper) {
-            if (agents.length >= maxAgents) {
-                alert(`Cannot create more agents. Maximum limit of ${maxAgents} agents reached. Contact SuperAdmin to increase the limit.`);
-                return;
-            }
-        }
-
-        const db = getDatabaseInstance();
-        if (!db) return;
-
-        setLoading(true);
-        try {
-            const agentData = {
-                ...formData,
-                managerId: formData.managerId || null,
-                createdAt: editingAgent?.createdAt || new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-            };
-
-            if (editingAgent) {
-                // Update existing agent
-                await update(ref(db, `agents/${editingAgent.id}`), agentData);
-                alert('Agent updated successfully!');
-            } else {
-                // Check if Agent ID already exists
-                const existingAgent = agents.find(agent => agent.agentId === formData.agentId);
-                if (existingAgent) {
-                    alert('Agent ID already exists. Please use a unique ID.');
-                    setLoading(false);
-                    return;
-                }
-
-                // Add new agent
-                const agentsRef = ref(db, 'agents');
-                const newAgentRef = push(agentsRef);
-                await set(newAgentRef, {
-                    ...agentData,
-                    createdAt: new Date().toISOString(),
-                });
-
-                // Increment global employee counter
-                const counterRef = child(ref(db), 'settings/employeeCounter');
-                const counterSnap = await get(counterRef);
-                const currentNumber = counterSnap.exists() ? (counterSnap.val().lastNumber || 0) : 0;
-
-                await update(counterRef, { lastNumber: currentNumber + 1 });
-
-                alert('Agent added successfully!');
-            }
-
-            setIsDialogOpen(false);
-            resetForm();
-            loadAgents();
-        } catch (error) {
-            console.error('Error saving agent:', error);
-            alert('Failed to save agent');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleEdit = (agent: Agent) => {
-        setEditingAgent(agent);
-        setFormData({
-            agentId: agent.agentId,
-            name: agent.name,
-            email: agent.email,
-            role: agent.role,
-            employmentType: agent.employmentType || 'aghaniya',
-            managerId: agent.managerId || '',
-            phone: agent.phone || '',
-            department: agent.department || '',
-            joiningDate: agent.joiningDate || new Date().toISOString().split('T')[0],
-            status: agent.status,
-        });
-        setIsDialogOpen(true);
-    };
-
-    const handleDelete = async (agentId: string, agentIdStr: string) => {
-        if (!confirm(`Are you sure you want to delete agent ${agentIdStr}?`)) return;
-
-        const db = getDatabaseInstance();
-        if (!db) return;
-
-        setLoading(true);
-        try {
-            await remove(ref(db, `agents/${agentId}`));
-            alert('Agent deleted successfully!');
-            loadAgents();
-        } catch (error) {
-            console.error('Error deleting agent:', error);
-            alert('Failed to delete agent');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const resetForm = () => {
-        setFormData({
-            agentId: '',
-            name: '',
-            email: '',
-            role: 'agent',
-            employmentType: 'aghaniya',
-            managerId: '',
-            phone: '',
-            department: '',
-            joiningDate: new Date().toISOString().split('T')[0],
-            status: 'active',
-        });
-        setEditingAgent(null);
-    };
-
-    const getManagerName = (managerId: string) => {
-        const managerFromAgents = agents.find(agent => agent.id === managerId);
-        if (managerFromAgents) {
-            return `${managerFromAgents.name} (${managerFromAgents.agentId})`;
-        }
-
-        const managerFromAdmins = adminUsers.find(admin => admin.id === managerId);
-        if (managerFromAdmins) {
-            return `${managerFromAdmins.name} (${managerFromAdmins.adminId})`;
-        }
-
-        return 'Not Assigned';
-    };
-
-    const getRoleIcon = (role: string) => {
-        switch (role) {
-            case 'admin':
-                return <Shield className="h-4 w-4" />;
-            case 'manager':
-                return <Briefcase className="h-4 w-4" />;
-            case 'agent':
-                return <Users className="h-4 w-4" />;
-            default:
-                return <Users className="h-4 w-4" />;
-        }
-    };
-
-    // Get potential managers (all agents + admin users)
-    const potentialManagers = [
-        ...agents.map(a => ({ id: a.id, name: a.name, identifier: a.agentId, type: 'Agent' })),
-        ...adminUsers.map(au => ({ id: au.id, name: au.name, identifier: au.adminId, type: 'Admin' }))
-    ].filter(m => m.id !== editingAgent?.id);
-
-
-    return (
-        <AdminLayout>
-            <div className="space-y-6">
-                {/* Agent Limit Warning */}
-                {agentLimitEnabled && agents.length >= maxAgents && !isSuper && (
-                    <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                        <div className="flex items-start">
-                            <AlertCircle className="h-5 w-5 text-red-500 mt-0.5 mr-3" />
-                            <div>
-                                <h3 className="text-sm font-semibold text-red-800">Agent Limit Reached</h3>
-                                <p className="text-sm text-red-700 mt-1">
-                                    You have reached the maximum limit of {maxAgents} agents.
-                                    Please contact a SuperAdmin to increase the limit before creating more agents.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* SuperAdmin Notice */}
-                {isSuper && agentLimitEnabled && agents.length >= maxAgents && (
-                    <div className="bg-purple-50 border border-purple-200 rounded-lg p-4">
-                        <div className="flex items-start">
-                            <Shield className="h-5 w-5 text-purple-600 mt-0.5 mr-3" />
-                            <div>
-                                <h3 className="text-sm font-semibold text-purple-800">SuperAdmin Privilege</h3>
-                                <p className="text-sm text-purple-700 mt-1">
-                                    Agent limit ({maxAgents}) has been reached, but as a SuperAdmin, you can still create agents.
-                                    Consider increasing the limit in SuperAdmin Settings if needed.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Agent Count Info */}
-                {agentLimitEnabled && (
-                    <div className={`border rounded-lg p-4 ${agents.length >= maxAgents ? 'bg-yellow-50 border-yellow-200' : 'bg-blue-50 border-blue-200'
-                        }`}>
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-sm font-medium">
-                                    Agent Usage: <span className="font-bold">{agents.length} / {maxAgents}</span>
-                                    {isSuper && agents.length >= maxAgents && (
-                                        <span className="ml-2 text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
-                                            SuperAdmin Override Active
-                                        </span>
-                                    )}
-                                </p>
-                                <p className="text-xs text-gray-600 mt-1">
-                                    {agents.length >= maxAgents
-                                        ? isSuper
-                                            ? 'Limit reached - You can still create agents as SuperAdmin'
-                                            : 'Contact SuperAdmin to increase limit'
-                                        : `${maxAgents - agents.length} agent slots remaining`
-                                    }
-                                </p>
-                            </div>
-                            <div className="text-right">
-                                <div className="w-32 bg-gray-200 rounded-full h-2">
-                                    <div
-                                        className={`h-2 rounded-full ${(agents.length / maxAgents) >= 0.9 ? 'bg-red-500' :
-                                            (agents.length / maxAgents) >= 0.7 ? 'bg-yellow-500' : 'bg-blue-500'
-                                            }`}
-                                        style={{ width: `${Math.min((agents.length / maxAgents) * 100, 100)}%` }}
-                                    ></div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                <div className="flex items-center justify-between">
-                    <div>
-                        <h1 className="text-3xl font-bold text-gray-900">Agent Management</h1>
-                        <p className="text-gray-600 mt-1">Manage DSA agents, roles, and reporting structure</p>
-                    </div>
-
-                    <Dialog open={isDialogOpen} onOpenChange={(open: boolean) => {
-                        setIsDialogOpen(open);
-                        if (!open) resetForm();
-                    }}>
-                        <DialogTrigger asChild>
-                            <Button disabled={agentLimitEnabled && agents.length >= maxAgents && !isSuper}>
-                                <UserPlus className="h-4 w-4 mr-2" />
-                                {agentLimitEnabled && agents.length >= maxAgents && !isSuper
-                                    ? `Limit Reached (${maxAgents})`
-                                    : 'Add Agent'
-                                }
-                            </Button>
-                        </DialogTrigger>
-                        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-                            <DialogHeader>
-                                <DialogTitle>{editingAgent ? 'Edit Agent' : 'Add New Agent'}</DialogTitle>
-                                <DialogDescription>
-                                    {editingAgent ? 'Update agent information' : 'Add a new DSA agent to the system'}
-                                </DialogDescription>
-                            </DialogHeader>
-
-                            <form onSubmit={handleSubmit} className="space-y-4">
-                                <div className="grid md:grid-cols-2 gap-4">
-                                    <div>
-                                        <Label htmlFor="agentId">Agent ID *</Label>
-                                        <input
-                                            id="agentId"
-                                            type="text"
-                                            required
-                                            value={formData.agentId}
-                                            readOnly
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md bg-gray-100 cursor-not-allowed"
-                                            placeholder="Auto-generated"
-                                        />
-                                        <p className="text-xs text-gray-500 mt-1">Auto-generated based on employment type</p>
-                                    </div>
-
-                                    <div>
-                                        <Label htmlFor="name">Full Name *</Label>
-                                        <input
-                                            id="name"
-                                            type="text"
-                                            required
-                                            value={formData.name}
-                                            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                            placeholder="John Doe"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <Label htmlFor="email">Email *</Label>
-                                        <input
-                                            id="email"
-                                            type="email"
-                                            required
-                                            value={formData.email}
-                                            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                            placeholder="john@example.com"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <Label htmlFor="employmentType">Employment Type *</Label>
-                                        <select
-                                            id="employmentType"
-                                            required
-                                            value={formData.employmentType}
-                                            onChange={(e) => setFormData({ ...formData, employmentType: e.target.value as 'aghaniya' | 'contract' | 'others' })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                            disabled={!!editingAgent}
-                                        >
-                                            <option value="aghaniya">Aghaniya</option>
-                                            <option value="contract">Contract</option>
-                                            <option value="others">Others</option>
-                                        </select>
-                                        <p className="text-xs text-gray-500 mt-1">
-                                            {formData.employmentType === 'aghaniya' && 'ID format: AG0XXX'}
-                                            {formData.employmentType === 'contract' && 'ID format: AG0CTXXX'}
-                                            {formData.employmentType === 'others' && 'ID format: AG0OTXXX'}
-                                        </p>
-                                    </div>
-
-                                    <div>
-                                        <Label htmlFor="phone">Phone</Label>
-                                        <input
-                                            id="phone"
-                                            type="tel"
-                                            value={formData.phone}
-                                            onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                            placeholder="+91 1234567890"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <Label htmlFor="managerId">
-                                            Manager <span className="text-red-500">*</span>
-                                        </Label>
-                                        <select
-                                            id="managerId"
-                                            required
-                                            value={formData.managerId}
-                                            onChange={(e) => setFormData({ ...formData, managerId: e.target.value })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                        >
-                                            <option value="">Select Manager</option>
-                                            {potentialManagers.map((manager) => (
-                                                <option key={manager.id} value={manager.id}>
-                                                    {manager.name} ({manager.identifier}) - {manager.type}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <p className="text-xs text-gray-500 mt-1">
-                                            Select manager (Agents or Admins). Type to search in dropdown.
-                                        </p>
-                                    </div>
-
-                                    <div>
-                                        <Label htmlFor="department">Department</Label>
-                                        <input
-                                            id="department"
-                                            type="text"
-                                            value={formData.department}
-                                            onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <Label htmlFor="joiningDate">Joining Date</Label>
-                                        <input
-                                            id="joiningDate"
-                                            type="date"
-                                            value={formData.joiningDate}
-                                            onChange={(e) => setFormData({ ...formData, joiningDate: e.target.value })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <Label htmlFor="status">Status</Label>
-                                        <select
-                                            id="status"
-                                            value={formData.status}
-                                            onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                        >
-                                            <option value="active">Active</option>
-                                            <option value="inactive">Inactive</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                <div className="flex justify-end gap-2 pt-4">
-                                    <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
-                                        Cancel
-                                    </Button>
-                                    <Button type="submit" disabled={loading}>
-                                        {loading ? 'Saving...' : editingAgent ? 'Update Agent' : 'Add Agent'}
-                                    </Button>
-                                </div>
-                            </form>
-                        </DialogContent>
-                    </Dialog>
+        {agentLimitEnabled && (
+          <Card className={limitReached ? 'border-warning/40 bg-warning-subtle/30' : undefined}>
+            <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  {limitReached && <AlertCircle className="h-4 w-4 text-warning" />}
+                  <span>
+                    Agent Capacity: <strong className="tabular-nums">{agents.length} / {maxAgents}</strong>
+                  </span>
+                  {isSuperAdmin && limitReached && <Badge variant="purple">SuperAdmin Override</Badge>}
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  {limitReached
+                    ? isSuperAdmin
+                      ? 'Limit reached. You can still add agents with SuperAdmin privilege.'
+                      : 'Contact a SuperAdmin to increase the agent limit in System Settings.'
+                    : `${maxAgents - agents.length} agent slots remaining`}
+                </p>
+              </div>
+              <div className="w-full sm:w-48">
+                <Progress
+                  value={agents.length}
+                  max={maxAgents}
+                  indicatorClassName={
+                    agents.length / maxAgents >= 0.9
+                      ? 'bg-destructive'
+                      : agents.length / maxAgents >= 0.7
+                        ? 'bg-warning'
+                        : 'bg-primary'
+                  }
+                />
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
-                {/* Statistics */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600">Total Agents</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold">{agents.length}</div>
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600">Admins</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold">{agents.filter((a: Agent) => a.role === 'admin').length}</div>
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600">Managers</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold">{agents.filter((a: Agent) => a.role === 'manager').length}</div>
-                        </CardContent>
-                    </Card>
-                    <Card>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-medium text-gray-600">Active</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="text-2xl font-bold">{agents.filter((a: Agent) => a.status === 'active').length}</div>
-                        </CardContent>
-                    </Card>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricCard title="Total Agents" value={agents.length} loading={loading} tone="primary" icon={<Users className="h-4 w-4" />} />
+          <MetricCard
+            title="Admins"
+            value={agents.filter((a) => a.role === 'admin').length}
+            loading={loading}
+            tone="danger"
+            icon={<Shield className="h-4 w-4" />}
+          />
+          <MetricCard
+            title="Managers"
+            value={agents.filter((a) => a.role === 'manager').length}
+            loading={loading}
+            tone="info"
+            icon={<Briefcase className="h-4 w-4" />}
+          />
+          <MetricCard
+            title="Active"
+            value={agents.filter((a) => a.status === 'active').length}
+            loading={loading}
+            tone="success"
+            icon={<CheckCircle2 className="h-4 w-4" />}
+          />
+        </div>
+
+        <DataTable
+          data={agents}
+          columns={columns}
+          getRowId={(a) => a.id}
+          loading={loading}
+          enableColumnVisibility
+          emptyTitle="No agents found"
+          emptyDescription="Add your first DSA agent to configure team reporting."
+          mobileCardRenderer={(agent) => (
+            <Card>
+              <CardContent className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-sm">{agent.name}</p>
+                    <p className="text-xs text-muted-foreground">{agent.agentId} • {agent.email}</p>
+                  </div>
+                  <StatusBadge status={agent.status} />
                 </div>
+                <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs text-muted-foreground">
+                  <span className="capitalize">{agent.role} • {getManagerName(agent.managerId)}</span>
+                  <div className="flex gap-1">
+                    <IconButton aria-label="Edit agent" size="sm" onClick={() => handleEdit(agent)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </IconButton>
+                    <IconButton
+                      aria-label="Delete agent"
+                      size="sm"
+                      className="text-destructive"
+                      onClick={() => setDeleteTarget(agent)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </IconButton>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        />
 
-                {/* Agents Table */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>All Agents</CardTitle>
-                        <CardDescription>Manage DSA agents and reporting structure - These agents can login to the admin panel</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        {loading && agents.length === 0 ? (
-                            <div className="text-center py-8 text-gray-500">Loading agents...</div>
-                        ) : agents.length === 0 ? (
-                            <div className="text-center py-8 text-gray-500">
-                                No agents found. Click "Add Agent" to get started.
-                            </div>
-                        ) : (
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-sm">
-                                    <thead className="bg-gray-50 border-b">
-                                        <tr>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Agent ID</th>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Name</th>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Email</th>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Role</th>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Manager</th>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Department</th>
-                                            <th className="px-4 py-3 text-left font-medium text-gray-600">Status</th>
-                                            <th className="px-4 py-3 text-right font-medium text-gray-600">Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y">
-                                        {agents.map((agent: Agent) => (
-                                            <tr key={agent.id} className="hover:bg-gray-50">
-                                                <td className="px-4 py-3 font-medium">{agent.agentId}</td>
-                                                <td className="px-4 py-3">{agent.name}</td>
-                                                <td className="px-4 py-3 text-gray-600">{agent.email}</td>
-                                                <td className="px-4 py-3">
-                                                    <div className="flex items-center gap-2">
-                                                        {getRoleIcon(agent.role)}
-                                                        <span className="capitalize">{agent.role}</span>
-                                                    </div>
-                                                </td>
-                                                <td className="px-4 py-3 text-gray-600">
-                                                    {agent.managerId ? getManagerName(agent.managerId) : 'N/A'}
-                                                </td>
-                                                <td className="px-4 py-3 text-gray-600">{agent.department || '-'}</td>
-                                                <td className="px-4 py-3">
-                                                    <span className={`inline-flex px-2 py-1 text-xs rounded-full ${agent.status === 'active'
-                                                        ? 'bg-green-100 text-green-800'
-                                                        : 'bg-gray-100 text-gray-800'
-                                                        }`}>
-                                                        {agent.status}
-                                                    </span>
-                                                </td>
-                                                <td className="px-4 py-3 text-right">
-                                                    <div className="flex justify-end gap-2">
-                                                        <Button
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            onClick={() => handleEdit(agent)}
-                                                        >
-                                                            <Pencil className="h-4 w-4" />
-                                                        </Button>
-                                                        <Button
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            className="text-red-500 hover:text-red-700"
-                                                            onClick={() => handleDelete(agent.id, agent.agentId)}
-                                                        >
-                                                            <Trash2 className="h-4 w-4" />
-                                                        </Button>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-            </div>
-        </AdminLayout>
-    );
+        <Dialog
+          open={isDialogOpen}
+          onOpenChange={(open) => {
+            if (!saving) {
+              setIsDialogOpen(open);
+              if (!open) resetForm();
+            }
+          }}
+        >
+          <DialogContent className="max-w-2xl" preventDismiss={saving}>
+            <DialogHeader>
+              <DialogTitle>{editingAgent ? 'Edit Agent' : 'Add New Agent'}</DialogTitle>
+              <DialogDescription>
+                {editingAgent ? 'Update agent details and reporting manager.' : 'Create a new DSA agent profile.'}
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+              <FormSection title="Agent Information">
+                <FormField
+                  label="Agent ID"
+                  htmlFor="agent-id"
+                  required
+                  error={formErrors.agentId}
+                  description="Auto-generated based on employment type"
+                >
+                  <Input id="agent-id" value={formData.agentId} readOnly className="bg-muted" />
+                </FormField>
+                <FormField label="Full Name" htmlFor="agent-name" required error={formErrors.name}>
+                  <Input
+                    id="agent-name"
+                    value={formData.name}
+                    error={Boolean(formErrors.name)}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    placeholder="John Doe"
+                  />
+                </FormField>
+                <FormField label="Email" htmlFor="agent-email" required error={formErrors.email}>
+                  <Input
+                    id="agent-email"
+                    type="email"
+                    value={formData.email}
+                    error={Boolean(formErrors.email)}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="john@example.com"
+                  />
+                </FormField>
+                <FormField
+                  label="Employment Type"
+                  htmlFor="agent-emp-type"
+                  required
+                  description={
+                    formData.employmentType === 'aghaniya'
+                      ? 'ID format: AG0XXX'
+                      : formData.employmentType === 'contract'
+                        ? 'ID format: AG0CTXXX'
+                        : 'ID format: AG0OTXXX'
+                  }
+                >
+                  <NativeSelect
+                    id="agent-emp-type"
+                    disabled={!!editingAgent}
+                    value={formData.employmentType}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        employmentType: e.target.value as 'aghaniya' | 'contract' | 'others',
+                      })
+                    }
+                  >
+                    <option value="aghaniya">Aghaniya</option>
+                    <option value="contract">Contract</option>
+                    <option value="others">Others</option>
+                  </NativeSelect>
+                </FormField>
+                <FormField label="Phone" htmlFor="agent-phone">
+                  <Input
+                    id="agent-phone"
+                    type="tel"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    placeholder="+91 9876543210"
+                  />
+                </FormField>
+                <FormField label="Manager" htmlFor="agent-manager" required error={formErrors.managerId}>
+                  <NativeSelect
+                    id="agent-manager"
+                    value={formData.managerId}
+                    error={Boolean(formErrors.managerId)}
+                    onChange={(e) => setFormData({ ...formData, managerId: e.target.value })}
+                  >
+                    <option value="">Select Manager</option>
+                    {potentialManagers.map((manager) => (
+                      <option key={manager.id} value={manager.id}>
+                        {manager.name} ({manager.identifier}) - {manager.type}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </FormField>
+                <FormField label="Department" htmlFor="agent-dept">
+                  <Input
+                    id="agent-dept"
+                    value={formData.department}
+                    onChange={(e) => setFormData({ ...formData, department: e.target.value })}
+                  />
+                </FormField>
+                <FormField label="Joining Date" htmlFor="agent-joining">
+                  <DateField
+                    id="agent-joining"
+                    value={formData.joiningDate}
+                    onChange={(e) => setFormData({ ...formData, joiningDate: e.target.value })}
+                  />
+                </FormField>
+                <FormField label="Status" htmlFor="agent-status">
+                  <NativeSelect
+                    id="agent-status"
+                    value={formData.status}
+                    onChange={(e) =>
+                      setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })
+                    }
+                  >
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </NativeSelect>
+                </FormField>
+              </FormSection>
+
+              <FormActions>
+                <Button variant="outline" onClick={() => setIsDialogOpen(false)} disabled={saving}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={saving}>
+                  {editingAgent ? 'Update Agent' : 'Add Agent'}
+                </Button>
+              </FormActions>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        <ConfirmationDialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => !open && setDeleteTarget(null)}
+          title="Delete Agent"
+          description={`Are you sure you want to delete agent ${deleteTarget?.agentId || ''}?`}
+          confirmLabel="Delete"
+          variant="destructive"
+          loading={saving}
+          onConfirm={confirmDelete}
+        />
+      </PageContainer>
+    </AdminLayout>
+  );
 }
