@@ -18,8 +18,6 @@ import {
   CardHeader,
   CardTitle,
   Input,
-  Label,
-  Switch,
   Tabs,
   TabsContent,
   TabsList,
@@ -31,18 +29,9 @@ import { useToast } from '@/hooks/useToast';
 import { getDatabaseInstance } from '@/lib/firebase';
 import { ref, get, set, child } from 'firebase/database';
 import { Building2, Mail, Save, Settings2, Webhook } from 'lucide-react';
+import { EmailSmtpSettingsPanel } from '@/components/admin/settings/EmailSmtpSettingsPanel';
 import { SystemSettingsTab } from '@/components/admin/settings/SystemSettingsTab';
 import { WebhookSettingsTab } from '@/components/admin/webhooks/WebhookSettingsTab';
-
-interface EmailSettings {
-  smtpHost: string;
-  smtpPort: string;
-  smtpUser: string;
-  smtpPassword: string;
-  fromEmail: string;
-  fromName: string;
-  enabled: boolean;
-}
 
 interface CompanySettings {
   companyName: string;
@@ -104,16 +93,6 @@ export function AdminSuperAdminSettings({ section }: { section?: SuperAdminSecti
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const [emailSettings, setEmailSettings] = useState<EmailSettings>({
-    smtpHost: '',
-    smtpPort: '587',
-    smtpUser: '',
-    smtpPassword: '',
-    fromEmail: '',
-    fromName: '',
-    enabled: false,
-  });
-
   const [companySettings, setCompanySettings] = useState<CompanySettings>({
     companyName: 'Aghaniya',
     companyLogo: '',
@@ -132,12 +111,7 @@ export function AdminSuperAdminSettings({ section }: { section?: SuperAdminSecti
 
     setLoading(true);
     try {
-      const [emailSnap, companySnap] = await Promise.all([
-        get(child(ref(db), 'settings/email')),
-        get(child(ref(db), 'settings/company')),
-      ]);
-
-      if (emailSnap.exists()) setEmailSettings(emailSnap.val() as EmailSettings);
+      const companySnap = await get(child(ref(db), 'settings/company'));
       if (companySnap.exists()) setCompanySettings(companySnap.val() as CompanySettings);
     } catch (error) {
       console.error('Error loading settings:', error);
@@ -157,7 +131,7 @@ export function AdminSuperAdminSettings({ section }: { section?: SuperAdminSecti
 
   const saveSetting = async (
     path: string,
-    data: EmailSettings | CompanySettings,
+    data: CompanySettings,
     name: string
   ) => {
     const db = getDatabaseInstance();
@@ -253,84 +227,7 @@ export function AdminSuperAdminSettings({ section }: { section?: SuperAdminSecti
           </TabsContent>
 
           <TabsContent value="email">
-            <Card>
-              <CardHeader>
-                <CardTitle>Email Configuration</CardTitle>
-                <CardDescription>Configure SMTP server details for outbound notifications.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-4">
-                  <div className="space-y-0.5">
-                    <Label htmlFor="email-enabled">Enable Email Notifications</Label>
-                    <p className="text-xs text-muted-foreground">Send automated transactional email alerts.</p>
-                  </div>
-                  <Switch
-                    id="email-enabled"
-                    checked={emailSettings.enabled}
-                    onCheckedChange={(checked) =>
-                      setEmailSettings({ ...emailSettings, enabled: checked })
-                    }
-                  />
-                </div>
-
-                <FormSection title="SMTP Server">
-                  <FormField label="SMTP Host" htmlFor="smtp-host">
-                    <Input
-                      id="smtp-host"
-                      value={emailSettings.smtpHost}
-                      onChange={(e) => setEmailSettings({ ...emailSettings, smtpHost: e.target.value })}
-                    />
-                  </FormField>
-                  <FormField label="SMTP Port" htmlFor="smtp-port">
-                    <Input
-                      id="smtp-port"
-                      value={emailSettings.smtpPort}
-                      onChange={(e) => setEmailSettings({ ...emailSettings, smtpPort: e.target.value })}
-                    />
-                  </FormField>
-                  <FormField label="SMTP Username" htmlFor="smtp-user">
-                    <Input
-                      id="smtp-user"
-                      value={emailSettings.smtpUser}
-                      onChange={(e) => setEmailSettings({ ...emailSettings, smtpUser: e.target.value })}
-                    />
-                  </FormField>
-                  <FormField label="SMTP Password" htmlFor="smtp-password">
-                    <Input
-                      id="smtp-password"
-                      type="password"
-                      value={emailSettings.smtpPassword}
-                      onChange={(e) => setEmailSettings({ ...emailSettings, smtpPassword: e.target.value })}
-                    />
-                  </FormField>
-                  <FormField label="From Email" htmlFor="from-email">
-                    <Input
-                      id="from-email"
-                      type="email"
-                      value={emailSettings.fromEmail}
-                      onChange={(e) => setEmailSettings({ ...emailSettings, fromEmail: e.target.value })}
-                    />
-                  </FormField>
-                  <FormField label="From Name" htmlFor="from-name">
-                    <Input
-                      id="from-name"
-                      value={emailSettings.fromName}
-                      onChange={(e) => setEmailSettings({ ...emailSettings, fromName: e.target.value })}
-                    />
-                  </FormField>
-                </FormSection>
-
-                <FormActions>
-                  <Button
-                    loading={saving}
-                    onClick={() => void saveSetting('settings/email', emailSettings, 'Email')}
-                  >
-                    <Save className="h-4 w-4" />
-                    Save Email Settings
-                  </Button>
-                </FormActions>
-              </CardContent>
-            </Card>
+            <EmailSmtpSettingsPanel />
           </TabsContent>
 
           <TabsContent value="company">

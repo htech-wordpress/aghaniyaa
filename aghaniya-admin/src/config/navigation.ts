@@ -51,6 +51,7 @@ export const ROUTE_TITLES: Record<string, { title: string; group?: string }> = {
   '/superadmin/webhooks': { title: 'Webhooks', group: 'Configuration' },
   '/superadmin/industries': { title: 'Lead Fields & Options', group: 'Configuration' },
   '/superadmin/email': { title: 'Email Settings', group: 'Configuration' },
+  '/email-settings': { title: 'Email SMTP Configuration', group: 'Workspace' },
   '/superadmin/company': { title: 'Company Settings', group: 'Configuration' },
   '/settings': { title: 'Admin Settings', group: 'Configuration' },
 };

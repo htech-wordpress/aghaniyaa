@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { getAuth } from 'firebase/auth';
-import { Bell, FileText, MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
+import { Bell, ExternalLink, FileText, Mail, MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -32,6 +33,14 @@ import { useAgent } from '@/hooks/useAgent';
 import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
 import { useToast } from '@/hooks/useToast';
 import {
+  EMAIL_TEMPLATES,
+  getResolvedEmailSmtpSettingsAsync,
+  renderLeadEmailTemplate,
+  sendLeadEmailAsync,
+  type EmailSmtpSettings,
+  type EmailTemplateKey,
+} from '@/lib/email';
+import {
   buildLeadIndustryStoragePayload,
   extractLeadDynamicValues,
   getLeadPrimaryOfferingDisplay,
@@ -52,12 +61,13 @@ import type {
   LeadComment,
   LeadCommentType,
   LeadDocument,
+  LeadEmailEntry,
   PipelineEntry,
 } from '@/lib/storage';
 
 export { StatusBadge };
 
-type LeadDialogTab = 'update' | 'comments' | 'pipeline' | 'details' | 'documents' | 'edit';
+type LeadDialogTab = 'update' | 'comments' | 'email' | 'pipeline' | 'details' | 'documents' | 'edit';
 
 interface LeadDetailsDialogProps {
   lead: Lead;
@@ -143,8 +153,8 @@ export const LeadDetailsDialog = ({
   defaultTab = 'update',
 }: LeadDetailsDialogProps) => {
   const toast = useToast();
-  const { currentAgent, isSuperAdmin, isAdmin, isManager } = useAgent();
-  const { config, hasBrandCategory, primaryValueField } = useBrandIndustryConfig({
+  const { currentAgent, isSuperAdmin, isAdmin, isManager, accessibleModules } = useAgent();
+  const { brand, config, hasBrandCategory, primaryValueField } = useBrandIndustryConfig({
     brandId: lead.brandId || lead.data?.brandId,
     fallbackCategoryId: lead.data?.industryCategory,
   });
@@ -169,6 +179,17 @@ export const LeadDetailsDialog = ({
   const [activeTab, setActiveTab] = useState<string>(defaultTab);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
+
+  // Outbound email state
+  const [smtpConfig, setSmtpConfig] = useState<EmailSmtpSettings | null>(null);
+  const [smtpSource, setSmtpSource] = useState<'agent' | 'brand' | 'global' | 'none'>('none');
+  const [emailTemplate, setEmailTemplate] = useState<EmailTemplateKey>('welcome');
+  const [emailTo, setEmailTo] = useState(String(lead.data?.email || ''));
+  const [emailCc, setEmailCc] = useState('');
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [emailError, setEmailError] = useState('');
 
   const [newLoan, setNewLoan] = useState<ExistingLoanItem>({ bank: '', amount: '', emi: '' });
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
@@ -298,8 +319,125 @@ export const LeadDetailsDialog = ({
     currentAgent?.name || getAuth().currentUser?.displayName || getAuth().currentUser?.email || 'Manager';
   const senderRoleLabel = isSuperAdmin ? 'SuperAdmin' : currentAgent?.role || 'Admin';
   const leadComments = toArraySafe<LeadComment>(lead.data?.comments);
+  const leadEmailHistory = toArraySafe<LeadEmailEntry>(lead.data?.emailHistory);
   const leadPipeline = toArraySafe<PipelineEntry>(lead.data?.pipeline);
   const leadDocuments = toArraySafe<LeadDocument>(lead.data?.documents);
+
+  const canConfigureSmtp = isSuperAdmin || accessibleModules.includes('email_smtp');
+  const offeringLabelForEmail = getLeadPrimaryOfferingDisplay(lead, effectiveDynamicConfig).label;
+  const brandNameForEmail =
+    brand?.name || lead.brandName || lead.data?.brandName || currentAgent?.brandName || 'Our Team';
+
+  useEffect(() => {
+    let active = true;
+    void getResolvedEmailSmtpSettingsAsync(
+      leadBrandScope || undefined,
+      currentAgent?.id
+    ).then(({ settings, source }) => {
+      if (active) {
+        setSmtpConfig(settings);
+        setSmtpSource(source);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentAgent?.id, leadBrandScope]);
+
+  useEffect(() => {
+    setEmailTo(String(lead.data?.email || ''));
+    setEmailCc('');
+    setEmailError('');
+    const initial = renderLeadEmailTemplate('welcome', {
+      leadName: String(leadName),
+      brandName: brandNameForEmail,
+      offeringLabel: offeringLabelForEmail,
+      senderName: senderDisplayName,
+      status: lead.data?.status,
+    });
+    setEmailTemplate('welcome');
+    setEmailSubject(initial.subject);
+    setEmailBody(initial.body);
+  }, [lead.id, lead.data?.email, lead.data?.status, leadName, brandNameForEmail, offeringLabelForEmail, senderDisplayName]);
+
+  const handleApplyEmailTemplate = (key: EmailTemplateKey) => {
+    setEmailTemplate(key);
+    const tpl = renderLeadEmailTemplate(key, {
+      leadName: String(leadName),
+      brandName: brandNameForEmail,
+      offeringLabel: offeringLabelForEmail,
+      senderName: senderDisplayName,
+      status: lead.data?.status,
+    });
+    setEmailSubject(tpl.subject);
+    setEmailBody(tpl.body);
+  };
+
+  const handleSendLeadEmail = async () => {
+    if (!emailTo.trim()) {
+      setEmailError('Recipient email address is required.');
+      return;
+    }
+    if (!emailSubject.trim() || !emailBody.trim()) {
+      setEmailError('Subject and message body are required.');
+      return;
+    }
+    setEmailError('');
+    setSendingEmail(true);
+    try {
+      const currentUserEmail =
+        currentAgent?.email || getAuth().currentUser?.email || 'Admin';
+      const result = await sendLeadEmailAsync({
+        leadId: lead.id,
+        leadName: String(leadName),
+        to: emailTo.trim(),
+        cc: emailCc.trim() || undefined,
+        subject: emailSubject.trim(),
+        body: emailBody.trim(),
+        brandId: leadBrandScope || undefined,
+        brandName: brandNameForEmail,
+        senderAgentId: currentAgent?.id,
+        senderName: senderDisplayName,
+        senderEmail: currentUserEmail,
+        senderRole: senderRoleLabel,
+      });
+
+      if (result.status === 'failed') {
+        toast.error('Email delivery failed', result.message);
+        return;
+      }
+
+      const updated: Lead = {
+        ...lead,
+        data: {
+          ...lead.data,
+          emailHistory: [...leadEmailHistory, result.entry],
+          updatedBy: currentUserEmail,
+          lastUpdated: result.entry.sentAt,
+          pipeline: [
+            ...leadPipeline,
+            {
+              status: lead.data?.status || 'New',
+              date: result.entry.sentAt,
+              comment: `[Email ${result.status === 'sent' ? 'Sent' : 'Queued'}] To ${result.entry.to}: ${result.entry.subject}`,
+              updatedBy: currentUserEmail,
+            },
+          ],
+        },
+      };
+      await onUpdate(updated);
+      toast.success(
+        result.status === 'sent' ? 'Email sent to lead' : 'Email queued & logged',
+        result.message
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send email';
+      setEmailError(msg);
+      toast.error('Unable to send email', msg);
+    } finally {
+      setSendingEmail(false);
+    }
+  };
 
   const notifyAssignedAgent = async (params: {
     commentType: LeadCommentType;
@@ -620,6 +758,9 @@ export const LeadDetailsDialog = ({
               <TabsTrigger value="comments">
                 Comments ({leadComments.length})
               </TabsTrigger>
+              <TabsTrigger value="email">
+                Email ({leadEmailHistory.length})
+              </TabsTrigger>
               <TabsTrigger value="pipeline">
                 Pipeline ({leadPipeline.length})
               </TabsTrigger>
@@ -866,6 +1007,201 @@ export const LeadDetailsDialog = ({
                           </div>
                         );
                       })}
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+
+            <TabsContent value="email" className="pt-4 space-y-5">
+              {(!smtpConfig || !smtpConfig.enabled || !smtpConfig.smtpHost.trim()) && (
+                <div className="rounded-lg border border-warning/30 bg-warning-subtle/40 p-3.5 text-xs flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-foreground">
+                      SMTP Email Configuration Required
+                    </p>
+                    <p className="text-muted-foreground">
+                      {!smtpConfig?.enabled
+                        ? 'Outbound SMTP emailing is disabled for this brand. Enable and save SMTP credentials before sending emails.'
+                        : 'SMTP Host and From Email must be configured first.'}
+                    </p>
+                  </div>
+                  {canConfigureSmtp && (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link to={isSuperAdmin ? `/superadmin/email?brandId=${leadBrandScope}` : '/email-settings'}>
+                        Configure SMTP
+                      </Link>
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormField label="Email Template" htmlFor="lead-email-template">
+                    <NativeSelect
+                      id="lead-email-template"
+                      value={emailTemplate}
+                      onChange={(e) => handleApplyEmailTemplate(e.target.value as EmailTemplateKey)}
+                    >
+                      {EMAIL_TEMPLATES.map((tpl) => (
+                        <option key={tpl.key} value={tpl.key}>
+                          {tpl.label}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </FormField>
+
+                  <FormField
+                    label="From Identity"
+                    htmlFor="lead-email-from"
+                    description={
+                      smtpSource === 'agent'
+                        ? 'Using dedicated Agent SMTP configuration'
+                        : smtpSource === 'brand'
+                          ? 'Using Brand Admin SMTP configuration'
+                          : smtpSource === 'global'
+                            ? 'Using Global fallback SMTP configuration'
+                            : undefined
+                    }
+                  >
+                    <Input
+                      id="lead-email-from"
+                      value={
+                        smtpConfig?.fromEmail
+                          ? `${smtpConfig.fromName || brandNameForEmail} <${smtpConfig.fromEmail}>`
+                          : 'Not configured'
+                      }
+                      disabled
+                    />
+                  </FormField>
+
+                  <FormField label="To" htmlFor="lead-email-to" required>
+                    <Input
+                      id="lead-email-to"
+                      type="email"
+                      value={emailTo}
+                      onChange={(e) => setEmailTo(e.target.value)}
+                      placeholder="customer@example.com"
+                    />
+                  </FormField>
+
+                  <FormField label="CC (Optional)" htmlFor="lead-email-cc">
+                    <Input
+                      id="lead-email-cc"
+                      value={emailCc}
+                      onChange={(e) => setEmailCc(e.target.value)}
+                      placeholder="manager@company.com"
+                    />
+                  </FormField>
+                </div>
+
+                <FormField label="Subject" htmlFor="lead-email-subject" required>
+                  <Input
+                    id="lead-email-subject"
+                    value={emailSubject}
+                    onChange={(e) => setEmailSubject(e.target.value)}
+                    placeholder="Email subject..."
+                  />
+                </FormField>
+
+                <FormField
+                  label="Message"
+                  htmlFor="lead-email-body"
+                  required
+                  error={emailError}
+                >
+                  <Textarea
+                    id="lead-email-body"
+                    rows={6}
+                    value={emailBody}
+                    error={Boolean(emailError)}
+                    onChange={(e) => {
+                      setEmailBody(e.target.value);
+                      if (emailError) setEmailError('');
+                    }}
+                  />
+                </FormField>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {emailTo.trim() ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      asChild
+                    >
+                      <a
+                        href={`mailto:${encodeURIComponent(emailTo.trim())}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Open in Mail App
+                      </a>
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    loading={sendingEmail}
+                    disabled={!smtpConfig?.enabled || !smtpConfig?.smtpHost.trim()}
+                    onClick={() => void handleSendLeadEmail()}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Send Email
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <Mail className="h-3.5 w-3.5" />
+                  Sent Email History ({leadEmailHistory.length})
+                </h4>
+                {leadEmailHistory.length === 0 ? (
+                  <EmptyState
+                    title="No emails sent yet"
+                    description="Emails dispatched to this customer will appear here."
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {leadEmailHistory
+                      .slice()
+                      .reverse()
+                      .map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="rounded-lg border border-border bg-card p-3.5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge
+                                variant={
+                                  entry.status === 'sent'
+                                    ? 'success'
+                                    : entry.status === 'failed'
+                                      ? 'destructive'
+                                      : 'info'
+                                }
+                                className="capitalize"
+                              >
+                                {entry.status}
+                              </Badge>
+                              <span className="text-xs font-semibold text-foreground">
+                                {entry.subject}
+                              </span>
+                            </div>
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(entry.sentAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            To: {entry.to} {entry.cc ? `• CC: ${entry.cc}` : ''} • By {entry.sentByName}
+                          </p>
+                          <p className="text-sm text-foreground whitespace-pre-wrap">{entry.body}</p>
+                        </div>
+                      ))}
                   </div>
                 )}
               </div>

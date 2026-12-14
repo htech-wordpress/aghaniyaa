@@ -1,4 +1,5 @@
 import { createContext } from 'react';
+import type { EmailSmtpSettings } from '@/lib/email';
 
 export interface AgentProfile {
   id: string;
@@ -13,6 +14,7 @@ export interface AgentProfile {
   department?: string;
   joiningDate?: string;
   modules?: string[];
+  emailSettings?: EmailSmtpSettings;
   status: 'active' | 'inactive';
   createdAt: string;
 }

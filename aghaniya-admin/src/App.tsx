@@ -17,6 +17,7 @@ const AdminWebsiteLeads = lazy(() => import('@/pages/AdminWebsiteLeads').then((m
 const AdminManualLeads = lazy(() => import('@/pages/AdminManualLeads').then((m) => ({ default: m.AdminManualLeads })));
 const AdminCareers = lazy(() => import('@/pages/AdminCareers').then((m) => ({ default: m.AdminCareers })));
 const AdminSettings = lazy(() => import('@/pages/AdminSettings').then((m) => ({ default: m.AdminSettings })));
+const AdminEmailSettings = lazy(() => import('@/pages/AdminEmailSettings').then((m) => ({ default: m.AdminEmailSettings })));
 const AdminUsers = lazy(() => import('@/pages/AdminUsers').then((m) => ({ default: m.AdminUsers })));
 const AdminExportLeads = lazy(() => import('@/pages/AdminExportLeads').then((m) => ({ default: m.AdminExportLeads })));
 const AdminImportLeads = lazy(() => import('@/pages/AdminImportLeads').then((m) => ({ default: m.AdminImportLeads })));
@@ -87,6 +88,7 @@ function App() {
                     <Route path="/leads/careers" element={<ProtectedRoute requiredModule="leads_careers" disallowSuperAdmin><AdminCareers /></ProtectedRoute>} />
 
                     <Route path="/settings" element={<ProtectedRoute requiredModule="users"><AdminSettings /></ProtectedRoute>} />
+                    <Route path="/email-settings" element={<ProtectedRoute requiredModule="email_smtp"><AdminEmailSettings /></ProtectedRoute>} />
                     <Route path="/agents" element={<ProtectedRoute requiredModule="agents" disallowSuperAdmin><AdminAgents /></ProtectedRoute>} />
                     <Route path="/brands" element={<ProtectedRoute requiredModule="superadmin"><AdminBrands /></ProtectedRoute>} />
                     <Route path="/users" element={<ProtectedRoute requiredModule="users"><AdminUsers /></ProtectedRoute>} />

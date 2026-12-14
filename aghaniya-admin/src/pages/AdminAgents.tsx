@@ -26,16 +26,24 @@ import {
   DialogTitle,
   IconButton,
   Input,
+  Label,
   NativeSelect,
   Progress,
+  Switch,
 } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
 import { useBrand } from '@/hooks/useBrand';
 import { useToast } from '@/hooks/useToast';
 import { getBrandIdPrefix } from '@/lib/brands';
+import {
+  DEFAULT_EMAIL_SMTP_SETTINGS,
+  getEmailSmtpSettingsAsync,
+  type EmailSmtpSettings,
+  type SmtpSecurityMode,
+} from '@/lib/email';
 import { getDatabaseInstance } from '@/lib/firebase';
 import { ref, get, push, set, remove, child, update } from 'firebase/database';
-import { AlertCircle, Briefcase, CheckCircle2, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
+import { AlertCircle, Briefcase, CheckCircle2, Mail, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 
 interface AgentRecord {
   id: string;
@@ -50,6 +58,7 @@ interface AgentRecord {
   phone?: string;
   department?: string;
   joiningDate?: string;
+  emailSettings?: EmailSmtpSettings;
   status: 'active' | 'inactive';
   createdAt: string;
 }
@@ -96,6 +105,10 @@ export function AdminAgents() {
     joiningDate: new Date().toISOString().split('T')[0],
     status: 'active' as 'active' | 'inactive',
   });
+  const [smtpForm, setSmtpForm] = useState<EmailSmtpSettings>({
+    ...DEFAULT_EMAIL_SMTP_SETTINGS,
+  });
+  const [loadingBrandSmtp, setLoadingBrandSmtp] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   const loadAgents = useCallback(async () => {
@@ -246,8 +259,34 @@ export function AdminAgents() {
       joiningDate: new Date().toISOString().split('T')[0],
       status: 'active',
     });
+    setSmtpForm({ ...DEFAULT_EMAIL_SMTP_SETTINGS });
     setFormErrors({});
     setEditingAgent(null);
+  };
+
+  const handlePrefillBrandSmtp = async () => {
+    setLoadingBrandSmtp(true);
+    try {
+      const brandSmtp = await getEmailSmtpSettingsAsync(scopedBrandId || undefined);
+      setSmtpForm((prev) => ({
+        ...prev,
+        enabled: true,
+        smtpHost: brandSmtp.smtpHost || prev.smtpHost,
+        smtpPort: brandSmtp.smtpPort || prev.smtpPort || '587',
+        security: brandSmtp.security || prev.security,
+        relayEndpointUrl: brandSmtp.relayEndpointUrl || prev.relayEndpointUrl,
+        relaySecret: brandSmtp.relaySecret || prev.relaySecret,
+        fromEmail: prev.fromEmail || formData.email || brandSmtp.fromEmail,
+        fromName: prev.fromName || formData.name || brandSmtp.fromName,
+      }));
+      if (brandSmtp.smtpHost) {
+        toast.success('Loaded brand SMTP server defaults');
+      } else {
+        toast.info('No brand SMTP server found; enter agent SMTP host and credentials manually.');
+      }
+    } finally {
+      setLoadingBrandSmtp(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -261,6 +300,13 @@ export function AdminAgents() {
     }
     if (!editingAgent && agents.some((a) => a.agentId === formData.agentId)) {
       errs.agentId = 'Agent ID already exists';
+    }
+    if (smtpForm.enabled) {
+      if (!smtpForm.smtpHost.trim()) errs.smtpHost = 'SMTP host is required when Agent SMTP is enabled';
+      if (!smtpForm.smtpPort.trim()) errs.smtpPort = 'SMTP port is required';
+      if (!smtpForm.fromEmail.trim() && !formData.email.trim()) {
+        errs.fromEmail = 'From email is required when Agent SMTP is enabled';
+      }
     }
     setFormErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -278,11 +324,21 @@ export function AdminAgents() {
 
     setSaving(true);
     try {
+      const normalizedSmtp: EmailSmtpSettings = {
+        ...DEFAULT_EMAIL_SMTP_SETTINGS,
+        ...smtpForm,
+        fromEmail: smtpForm.fromEmail.trim() || formData.email.trim(),
+        fromName: smtpForm.fromName.trim() || formData.name.trim(),
+        updatedAt: new Date().toISOString(),
+        updatedBy: currentAgent?.email || 'Admin',
+      };
+
       const agentData = {
         ...formData,
         brandId: effectiveBrandId,
         brandName: effectiveBrandName,
         managerId: formData.managerId || null,
+        emailSettings: normalizedSmtp,
         createdAt: editingAgent?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -329,6 +385,10 @@ export function AdminAgents() {
       department: agent.department || '',
       joiningDate: agent.joiningDate || new Date().toISOString().split('T')[0],
       status: agent.status,
+    });
+    setSmtpForm({
+      ...DEFAULT_EMAIL_SMTP_SETTINGS,
+      ...(agent.emailSettings || {}),
     });
     setFormErrors({});
     setIsDialogOpen(true);
@@ -404,7 +464,15 @@ export function AdminAgents() {
       accessor: (a) => a.name,
       cell: (agent) => (
         <div>
-          <p className="font-medium text-foreground">{agent.name}</p>
+          <div className="flex items-center gap-1.5">
+            <p className="font-medium text-foreground">{agent.name}</p>
+            {agent.emailSettings?.enabled && agent.emailSettings.smtpHost && (
+              <Badge variant="success" className="text-[10px]">
+                <Mail className="h-2.5 w-2.5 mr-0.5" />
+                SMTP
+              </Badge>
+            )}
+          </div>
           <p className="text-xs text-muted-foreground">{agent.email}</p>
         </div>
       ),
@@ -595,7 +663,7 @@ export function AdminAgents() {
             }
           }}
         >
-          <DialogContent className="max-w-2xl" preventDismiss={saving}>
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" preventDismiss={saving}>
             <DialogHeader>
               <DialogTitle>{editingAgent ? 'Edit Agent' : 'Add New Agent'}</DialogTitle>
               <DialogDescription>
@@ -716,6 +784,156 @@ export function AdminAgents() {
                     <option value="inactive">Inactive</option>
                   </NativeSelect>
                 </FormField>
+              </FormSection>
+
+              <FormSection
+                title="Agent Email SMTP Configuration"
+                description="Configure dedicated SMTP credentials for this agent to send emails directly to leads (overrides brand default when enabled)."
+              >
+                <div className="sm:col-span-2 flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="agent-smtp-enabled">Enable Dedicated Agent SMTP</Label>
+                    <p className="text-xs text-muted-foreground">
+                      When disabled, the agent uses the Brand Admin SMTP configuration if enabled.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      loading={loadingBrandSmtp}
+                      onClick={() => void handlePrefillBrandSmtp()}
+                    >
+                      Copy Brand SMTP Host
+                    </Button>
+                    <Switch
+                      id="agent-smtp-enabled"
+                      checked={smtpForm.enabled}
+                      onCheckedChange={(checked) =>
+                        setSmtpForm((prev) => ({
+                          ...prev,
+                          enabled: checked,
+                          fromEmail: prev.fromEmail || formData.email,
+                          fromName: prev.fromName || formData.name,
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                {smtpForm.enabled && (
+                  <>
+                    <FormField
+                      label="SMTP Host"
+                      htmlFor="agent-smtp-host"
+                      required
+                      error={formErrors.smtpHost}
+                    >
+                      <Input
+                        id="agent-smtp-host"
+                        value={smtpForm.smtpHost}
+                        error={Boolean(formErrors.smtpHost)}
+                        onChange={(e) => {
+                          setSmtpForm((prev) => ({ ...prev, smtpHost: e.target.value }));
+                          if (formErrors.smtpHost) setFormErrors((p) => ({ ...p, smtpHost: '' }));
+                        }}
+                        placeholder="smtp.gmail.com"
+                      />
+                    </FormField>
+                    <FormField
+                      label="SMTP Port"
+                      htmlFor="agent-smtp-port"
+                      required
+                      error={formErrors.smtpPort}
+                    >
+                      <Input
+                        id="agent-smtp-port"
+                        value={smtpForm.smtpPort}
+                        error={Boolean(formErrors.smtpPort)}
+                        onChange={(e) => {
+                          setSmtpForm((prev) => ({ ...prev, smtpPort: e.target.value }));
+                          if (formErrors.smtpPort) setFormErrors((p) => ({ ...p, smtpPort: '' }));
+                        }}
+                        placeholder="587"
+                      />
+                    </FormField>
+                    <FormField label="Security / Encryption" htmlFor="agent-smtp-security">
+                      <NativeSelect
+                        id="agent-smtp-security"
+                        value={smtpForm.security}
+                        onChange={(e) =>
+                          setSmtpForm((prev) => ({
+                            ...prev,
+                            security: e.target.value as SmtpSecurityMode,
+                          }))
+                        }
+                      >
+                        <option value="tls">STARTTLS (587)</option>
+                        <option value="ssl">SSL / TLS (465)</option>
+                        <option value="none">None (25)</option>
+                      </NativeSelect>
+                    </FormField>
+                    <FormField label="SMTP Username" htmlFor="agent-smtp-user">
+                      <Input
+                        id="agent-smtp-user"
+                        value={smtpForm.smtpUser}
+                        onChange={(e) => setSmtpForm((prev) => ({ ...prev, smtpUser: e.target.value }))}
+                        placeholder={formData.email || 'agent@company.com'}
+                      />
+                    </FormField>
+                    <FormField label="SMTP Password" htmlFor="agent-smtp-password">
+                      <Input
+                        id="agent-smtp-password"
+                        type="password"
+                        value={smtpForm.smtpPassword}
+                        onChange={(e) =>
+                          setSmtpForm((prev) => ({ ...prev, smtpPassword: e.target.value }))
+                        }
+                        placeholder="App password or SMTP secret"
+                      />
+                    </FormField>
+                    <FormField
+                      label="From Email"
+                      htmlFor="agent-smtp-from-email"
+                      required
+                      error={formErrors.fromEmail}
+                    >
+                      <Input
+                        id="agent-smtp-from-email"
+                        type="email"
+                        value={smtpForm.fromEmail}
+                        error={Boolean(formErrors.fromEmail)}
+                        onChange={(e) => {
+                          setSmtpForm((prev) => ({ ...prev, fromEmail: e.target.value }));
+                          if (formErrors.fromEmail) setFormErrors((p) => ({ ...p, fromEmail: '' }));
+                        }}
+                        placeholder={formData.email || 'agent@company.com'}
+                      />
+                    </FormField>
+                    <FormField label="From Display Name" htmlFor="agent-smtp-from-name">
+                      <Input
+                        id="agent-smtp-from-name"
+                        value={smtpForm.fromName}
+                        onChange={(e) =>
+                          setSmtpForm((prev) => ({ ...prev, fromName: e.target.value }))
+                        }
+                        placeholder={formData.name || 'Agent Name'}
+                      />
+                    </FormField>
+                    <FormField label="HTTPS SMTP Relay URL (Optional)" htmlFor="agent-smtp-relay">
+                      <Input
+                        id="agent-smtp-relay"
+                        type="url"
+                        value={smtpForm.relayEndpointUrl || ''}
+                        onChange={(e) =>
+                          setSmtpForm((prev) => ({ ...prev, relayEndpointUrl: e.target.value }))
+                        }
+                        placeholder="https://api.yourdomain.com/mailer/send"
+                      />
+                    </FormField>
+                  </>
+                )}
               </FormSection>
 
               <FormActions>

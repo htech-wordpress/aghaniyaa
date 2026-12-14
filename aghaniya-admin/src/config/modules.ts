@@ -3,6 +3,7 @@ import {
   Database,
   Briefcase,
   FileSearch,
+  Mail,
   Settings,
   Users,
   Shield,
@@ -75,6 +76,13 @@ export const ADMIN_MODULES: AdminModule[] = [
     path: '/users',
     icon: Settings,
     description: 'Manage admin accounts and permissions',
+  },
+  {
+    id: 'email_smtp',
+    label: 'Email SMTP Configuration',
+    path: '/email-settings',
+    icon: Mail,
+    description: 'Configure SMTP server settings for sending email to leads',
   },
   {
     id: 'superadmin',

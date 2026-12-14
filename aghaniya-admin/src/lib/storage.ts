@@ -32,6 +32,20 @@ export interface LeadComment {
   notifiedAgentName?: string;
 }
 
+export interface LeadEmailEntry {
+  id: string;
+  to: string;
+  cc?: string;
+  subject: string;
+  body: string;
+  status: 'sent' | 'queued' | 'failed';
+  sentAt: string;
+  sentByName: string;
+  sentByEmail?: string;
+  sentByRole?: string;
+  deliveryMessage?: string;
+}
+
 export interface ExistingLoanItem {
   bank: string;
   amount: string;
@@ -95,6 +109,7 @@ export interface LeadData {
   importedAt?: string;
   pipeline?: PipelineEntry[];
   comments?: LeadComment[];
+  emailHistory?: LeadEmailEntry[];
   documents?: LeadDocument[];
   [key: string]: unknown;
 }
