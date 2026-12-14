@@ -47,8 +47,10 @@ import {
 } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
 import { useBrand } from '@/hooks/useBrand';
+import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
 import { useToast } from '@/hooks/useToast';
 import { getDatabaseInstance } from '@/lib/firebase';
+import { getLeadPrimaryOfferingDisplay, getLeadPrimaryValueNumber } from '@/lib/industryConfig';
 import { exportLeadsToCSV, getLeadOriginMeta, updateLeadAsync } from '@/lib/leads';
 import {
   buildCategoryBreakdown,
@@ -104,6 +106,7 @@ export function AdminAgentPerformanceDetail() {
   const navigate = useNavigate();
   const { currentAgent } = useAgent();
   const { activeBrand } = useBrand();
+  const { config, primaryTypeField, primaryValueField } = useBrandIndustryConfig();
   const toast = useToast();
 
   const scopedBrandId = activeBrand?.id || currentAgent?.brandId || '';
@@ -233,16 +236,16 @@ export function AdminAgentPerformanceDetail() {
   const availableCategories = useMemo(() => {
     const set = new Set<string>();
     assignedLeads.forEach((l) => {
-      const cat = String(l.data?.loanType || l.category || '').trim();
-      if (cat) set.add(cat);
+      const cat = getLeadPrimaryOfferingDisplay(l, config).label;
+      if (cat && cat !== '-') set.add(cat);
     });
     return Array.from(set).sort();
-  }, [assignedLeads]);
+  }, [assignedLeads, config]);
 
   const filteredAssignedLeads = useMemo(() => {
     return assignedLeads.filter((lead) => {
       const status = lead.data?.status || 'New';
-      const cat = String(lead.data?.loanType || lead.category || '');
+      const cat = getLeadPrimaryOfferingDisplay(lead, config).label;
       if (statusFilter !== 'All' && status.toLowerCase() !== statusFilter.toLowerCase()) return false;
       if (categoryFilter !== 'All' && cat !== categoryFilter) return false;
       if (searchQuery.trim()) {
@@ -254,7 +257,7 @@ export function AdminAgentPerformanceDetail() {
       }
       return true;
     });
-  }, [assignedLeads, statusFilter, categoryFilter, searchQuery]);
+  }, [assignedLeads, statusFilter, categoryFilter, searchQuery, config]);
 
   const workTimeline = useMemo<WorkActivityItem[]>(() => {
     const items: WorkActivityItem[] = [];
@@ -358,22 +361,22 @@ export function AdminAgentPerformanceDetail() {
     },
     {
       id: 'loanType',
-      header: 'Product / Category',
+      header: primaryTypeField?.label || 'Category Option',
       sortable: true,
-      accessor: (l) => String(l.data?.loanType || l.category || ''),
+      accessor: (l) => getLeadPrimaryOfferingDisplay(l, config).label,
       cell: (lead) => (
         <Badge variant="purple" className="capitalize">
-          {String(lead.data?.loanType || lead.category || '-').replace(/-/g, ' ')}
+          {getLeadPrimaryOfferingDisplay(lead, config).label}
         </Badge>
       ),
     },
     {
       id: 'amount',
-      header: 'Amount',
+      header: primaryValueField?.label || 'Estimated Value',
       sortable: true,
-      accessor: (l) => Number(l.data?.loanAmount ?? l.data?.amount ?? 0),
+      accessor: (l) => getLeadPrimaryValueNumber(l, config) ?? 0,
       cell: (lead) => {
-        const amt = Number(lead.data?.loanAmount ?? lead.data?.amount ?? 0);
+        const amt = getLeadPrimaryValueNumber(lead, config) ?? 0;
         return <span className="font-medium tabular-nums">{amt > 0 ? formatCurrencyINR(amt) : '-'}</span>;
       },
     },
@@ -804,7 +807,7 @@ export function AdminAgentPerformanceDetail() {
                         </div>
                         <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs">
                           <span className="text-muted-foreground capitalize">
-                            {String(lead.data?.loanType || lead.category).replace(/-/g, ' ')}
+                            {getLeadPrimaryOfferingDisplay(lead, config).label}
                           </span>
                           <Button size="sm" variant="outline" onClick={() => setSelectedLead(lead)}>
                             Inspect

@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   Shield,
+  SlidersHorizontal,
   Trash2,
   Users,
   Webhook,
@@ -453,6 +454,15 @@ export function AdminBrands() {
                         onClick={() => navigate(`/superadmin/system?brandId=${brand.id}`)}
                       >
                         Limits
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!brand.category}
+                        onClick={() => navigate(`/superadmin/industries?brandId=${brand.id}`)}
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        Lead Fields
                       </Button>
                     </div>
 

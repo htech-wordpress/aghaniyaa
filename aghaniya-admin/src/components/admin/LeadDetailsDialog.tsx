@@ -19,6 +19,8 @@ import {
   Textarea,
 } from '@/components/ui';
 import {
+  DynamicLeadDetailsSections,
+  DynamicLeadFields,
   EmptyState,
   FileUploader,
   FormActions,
@@ -27,7 +29,15 @@ import {
   StatusBadge,
 } from '@/components/shared';
 import { useAgent } from '@/hooks/useAgent';
+import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
 import { useToast } from '@/hooks/useToast';
+import {
+  buildLeadIndustryStoragePayload,
+  extractLeadDynamicValues,
+  getLeadPrimaryOfferingDisplay,
+  getLeadPrimaryValueNumber,
+  validateDynamicLeadFields,
+} from '@/lib/industryConfig';
 import {
   addDocumentToLeadAsync,
   assignLeadsToAgentAsync,
@@ -134,6 +144,12 @@ export const LeadDetailsDialog = ({
 }: LeadDetailsDialogProps) => {
   const toast = useToast();
   const { currentAgent, isSuperAdmin, isAdmin, isManager } = useAgent();
+  const { config, hasBrandCategory, primaryValueField } = useBrandIndustryConfig({
+    brandId: lead.brandId || lead.data?.brandId,
+    fallbackCategoryId: lead.data?.industryCategory,
+  });
+  const effectiveDynamicConfig =
+    hasBrandCategory || Boolean(lead.data?.industryCategory) ? config : null;
   const [currentStatus, setCurrentStatus] = useState(lead.data?.status || 'New');
   const [selectedAssigneeId, setSelectedAssigneeId] = useState(
     lead.assignedTo || lead.data?.assignedTo || ''
@@ -179,12 +195,23 @@ export const LeadDetailsDialog = ({
   });
 
   const [form, setForm] = useState(() => buildFormFromLead(lead));
+  const [editSubcategory, setEditSubcategory] = useState(lead.data?.industrySubcategory || '');
+  const [editCustomValues, setEditCustomValues] = useState<Record<string, string | string[]>>(() =>
+    extractLeadDynamicValues(lead, effectiveDynamicConfig)
+  );
+  const [preservedCustomValues, setPreservedCustomValues] = useState<Record<string, string | string[]>>(
+    () => extractLeadDynamicValues(lead, effectiveDynamicConfig)
+  );
 
   useEffect(() => {
     setForm(buildFormFromLead(lead));
     if (lead.data?.status) setCurrentStatus(lead.data.status);
     setSelectedAssigneeId(lead.assignedTo || lead.data?.assignedTo || '');
-  }, [lead]);
+    setEditSubcategory(lead.data?.industrySubcategory || '');
+    const extracted = extractLeadDynamicValues(lead, effectiveDynamicConfig);
+    setEditCustomValues(extracted);
+    setPreservedCustomValues(extracted);
+  }, [effectiveDynamicConfig, lead]);
 
   useEffect(() => {
     setActiveTab(defaultTab);
@@ -449,27 +476,38 @@ export const LeadDetailsDialog = ({
     if (!form.fullName.trim()) errors.fullName = 'Full name is required';
     if (!form.email.trim()) errors.email = 'Email is required';
     if (!form.mobile.trim()) errors.mobile = 'Phone number is required';
+    if (effectiveDynamicConfig) {
+      Object.assign(
+        errors,
+        validateDynamicLeadFields({
+          config: effectiveDynamicConfig,
+          subcategory: editSubcategory,
+          values: editCustomValues,
+          preservedValues: preservedCustomValues,
+        })
+      );
+    }
     setEditErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
     setSubmitting(true);
     try {
       const currentUser = getAuth().currentUser?.email || 'Unknown User';
-      const updated: Lead = {
-        ...lead,
-        data: {
+      const dynamicPayload = buildLeadIndustryStoragePayload({
+        config: effectiveDynamicConfig,
+        subcategory: editSubcategory,
+        customValues: editCustomValues,
+      });
+
+      const mergedData = Object.fromEntries(
+        Object.entries({
           ...lead.data,
           fullName: form.fullName.trim(),
           name: form.fullName.trim(),
           email: form.email.trim(),
           mobile: form.mobile.trim(),
-          loanType: form.loanType,
-          amount: form.amount,
-          loanAmount: form.amount,
           reason: form.reason,
           source: form.source,
-          employmentType: form.employmentType,
-          monthlyIncome: form.monthlyIncome,
           existingLoans: form.existingLoans,
           accountHolder: form.accountHolder,
           accountNumber: form.accountNumber,
@@ -479,9 +517,15 @@ export const LeadDetailsDialog = ({
           city: form.city,
           state: form.state,
           zipCode: form.zipCode,
+          ...dynamicPayload,
           updatedBy: currentUser,
           lastUpdated: new Date().toISOString(),
-        },
+        }).filter(([, val]) => val !== undefined)
+      );
+
+      const updated: Lead = {
+        ...lead,
+        data: mergedData,
       };
       await onUpdate(updated);
       setActiveTab(hideDetailsTab ? 'update' : 'details');
@@ -528,7 +572,7 @@ export const LeadDetailsDialog = ({
             })()}
           </div>
           <DrawerDescription>
-            {lead.data?.loanType || lead.category} • {leadSource} • Created{' '}
+            {getLeadPrimaryOfferingDisplay(lead, effectiveDynamicConfig).label} • {leadSource} • Created{' '}
             {new Date(lead.timestamp).toLocaleDateString()}
           </DrawerDescription>
         </DrawerHeader>
@@ -545,8 +589,15 @@ export const LeadDetailsDialog = ({
               <span className="font-medium text-foreground">{lead.data?.mobile || '-'}</span>
             </div>
             <div>
-              <span className="text-xs text-muted-foreground block">Amount</span>
-              <span className="font-semibold text-foreground tabular-nums">{formatAmount(lead)}</span>
+              <span className="text-xs text-muted-foreground block">
+                {primaryValueField?.label || 'Estimated Value'}
+              </span>
+              <span className="font-semibold text-foreground tabular-nums">
+                {(() => {
+                  const val = getLeadPrimaryValueNumber(lead, effectiveDynamicConfig);
+                  return val !== null ? `₹${val.toLocaleString('en-IN')}` : formatAmount(lead);
+                })()}
+              </span>
             </div>
             <div>
               <span className="text-xs text-muted-foreground block">Updated By</span>
@@ -850,7 +901,7 @@ export const LeadDetailsDialog = ({
               <TabsContent value="details" className="pt-4 space-y-5">
                 <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Personal & Employment
+                    Common Information
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                     <div>
@@ -866,74 +917,8 @@ export const LeadDetailsDialog = ({
                       <span className="font-medium">{lead.data?.mobile || '-'}</span>
                     </div>
                     <div>
-                      <span className="text-xs text-muted-foreground block">Employment Type</span>
-                      <span className="font-medium capitalize">{lead.data?.employmentType || '-'}</span>
-                    </div>
-                    <div>
-                      <span className="text-xs text-muted-foreground block">Monthly Income</span>
-                      <span className="font-medium">
-                        {lead.data?.monthlyIncome ? `₹${lead.data.monthlyIncome}` : '-'}
-                      </span>
-                    </div>
-                    <div>
                       <span className="text-xs text-muted-foreground block">Source</span>
                       <span className="font-medium">{lead.data?.source || '-'}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Loan Details
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                    <div>
-                      <span className="text-xs text-muted-foreground block">Loan Type</span>
-                      <span className="font-medium capitalize">{lead.data?.loanType || '-'}</span>
-                    </div>
-                    <div>
-                      <span className="text-xs text-muted-foreground block">Requested Amount</span>
-                      <span className="font-medium">{formatAmount(lead)}</span>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <span className="text-xs text-muted-foreground block">Reason / Purpose</span>
-                      <span className="font-medium">{lead.data?.reason || 'No specific reason provided.'}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Existing Loans
-                  </h4>
-                  {Array.isArray(lead.data?.existingLoans) && lead.data.existingLoans.length > 0 ? (
-                    <div className="divide-y divide-border rounded-md border border-border bg-card">
-                      {lead.data.existingLoans.map((l, i) => (
-                        <div key={i} className="flex items-center justify-between p-3 text-sm">
-                          <div>
-                            <p className="font-medium">{l.bank || 'Unknown Bank'}</p>
-                            <p className="text-xs text-muted-foreground">EMI</p>
-                          </div>
-                          <div className="text-right tabular-nums">
-                            <p className="font-medium">₹{l.amount}</p>
-                            <p className="text-xs text-muted-foreground">{l.emi ? `₹${l.emi}/mo` : 'N/A'}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">No existing loans recorded.</p>
-                  )}
-                </div>
-
-                <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Address & Bank Details
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                    <div className="sm:col-span-2">
-                      <span className="text-xs text-muted-foreground block">Street Address</span>
-                      <span className="font-medium">{lead.data?.address || '-'}</span>
                     </div>
                     <div>
                       <span className="text-xs text-muted-foreground block">City / State / Zip</span>
@@ -942,21 +927,73 @@ export const LeadDetailsDialog = ({
                       </span>
                     </div>
                     <div>
-                      <span className="text-xs text-muted-foreground block">Bank Name</span>
-                      <span className="font-medium">{lead.data?.bankName || '-'}</span>
+                      <span className="text-xs text-muted-foreground block">Street Address</span>
+                      <span className="font-medium">{lead.data?.address || '-'}</span>
                     </div>
-                    <div>
-                      <span className="text-xs text-muted-foreground block">Account Holder</span>
-                      <span className="font-medium">{lead.data?.accountHolder || '-'}</span>
-                    </div>
-                    <div>
-                      <span className="text-xs text-muted-foreground block">Account No. / IFSC</span>
-                      <span className="font-medium">
-                        {lead.data?.accountNumber || '-'} {lead.data?.ifsc ? `(${lead.data.ifsc})` : ''}
-                      </span>
+                    <div className="sm:col-span-2">
+                      <span className="text-xs text-muted-foreground block">Notes / Requirement Summary</span>
+                      <span className="font-medium">{lead.data?.reason || '-'}</span>
                     </div>
                   </div>
                 </div>
+
+                <DynamicLeadDetailsSections
+                  config={effectiveDynamicConfig}
+                  subcategory={lead.data?.industrySubcategory}
+                  customValues={extractLeadDynamicValues(lead, effectiveDynamicConfig)}
+                />
+
+                {(effectiveDynamicConfig?.categoryId === 'banking-finance' ||
+                  (Array.isArray(lead.data?.existingLoans) && lead.data.existingLoans.length > 0) ||
+                  Boolean(lead.data?.bankName || lead.data?.accountNumber || lead.data?.ifsc)) && (
+                  <>
+                    <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Existing Loans
+                      </h4>
+                      {Array.isArray(lead.data?.existingLoans) && lead.data.existingLoans.length > 0 ? (
+                        <div className="divide-y divide-border rounded-md border border-border bg-card">
+                          {lead.data.existingLoans.map((l, i) => (
+                            <div key={i} className="flex items-center justify-between p-3 text-sm">
+                              <div>
+                                <p className="font-medium">{l.bank || 'Unknown Bank'}</p>
+                                <p className="text-xs text-muted-foreground">EMI</p>
+                              </div>
+                              <div className="text-right tabular-nums">
+                                <p className="font-medium">₹{l.amount}</p>
+                                <p className="text-xs text-muted-foreground">{l.emi ? `₹${l.emi}/mo` : 'N/A'}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">No existing loans recorded.</p>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Bank Details
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                        <div>
+                          <span className="text-xs text-muted-foreground block">Bank Name</span>
+                          <span className="font-medium">{lead.data?.bankName || '-'}</span>
+                        </div>
+                        <div>
+                          <span className="text-xs text-muted-foreground block">Account Holder</span>
+                          <span className="font-medium">{lead.data?.accountHolder || '-'}</span>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <span className="text-xs text-muted-foreground block">Account No. / IFSC</span>
+                          <span className="font-medium">
+                            {lead.data?.accountNumber || '-'} {lead.data?.ifsc ? `(${lead.data.ifsc})` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
               </TabsContent>
             )}
 
@@ -1005,7 +1042,7 @@ export const LeadDetailsDialog = ({
             </TabsContent>
 
             <TabsContent value="edit" className="pt-4 space-y-5">
-              <FormSection title="Basic Information">
+              <FormSection title="Common Information">
                 <FormField label="Full Name" htmlFor="edit-fullName" required error={editErrors.fullName}>
                   <Input
                     id="edit-fullName"
@@ -1031,21 +1068,6 @@ export const LeadDetailsDialog = ({
                     onChange={(e) => setForm({ ...form, mobile: e.target.value })}
                   />
                 </FormField>
-                <FormField label="Loan Type" htmlFor="edit-loanType">
-                  <Input
-                    id="edit-loanType"
-                    value={form.loanType}
-                    onChange={(e) => setForm({ ...form, loanType: e.target.value })}
-                  />
-                </FormField>
-                <FormField label="Amount" htmlFor="edit-amount">
-                  <Input
-                    id="edit-amount"
-                    type="number"
-                    value={form.amount}
-                    onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                  />
-                </FormField>
                 <FormField label="Source" htmlFor="edit-source">
                   <Input
                     id="edit-source"
@@ -1053,79 +1075,6 @@ export const LeadDetailsDialog = ({
                     onChange={(e) => setForm({ ...form, source: e.target.value })}
                   />
                 </FormField>
-              </FormSection>
-
-              <FormSection title="Employment & Existing Loans">
-                <FormField label="Employment Type" htmlFor="edit-emp">
-                  <Input
-                    id="edit-emp"
-                    placeholder="Salaried / Business"
-                    value={form.employmentType}
-                    onChange={(e) => setForm({ ...form, employmentType: e.target.value })}
-                  />
-                </FormField>
-                <FormField label="Monthly Income" htmlFor="edit-income">
-                  <Input
-                    id="edit-income"
-                    value={form.monthlyIncome}
-                    onChange={(e) => setForm({ ...form, monthlyIncome: e.target.value })}
-                  />
-                </FormField>
-
-                <div className="sm:col-span-2 space-y-2">
-                  <span className="text-sm font-medium text-foreground">Existing Loans</span>
-                  {form.existingLoans.map((loan, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-sm">
-                      <span>
-                        {loan.bank || 'Unknown'} — ₹{loan.amount} (EMI: {loan.emi || '-'})
-                      </span>
-                      <IconButton
-                        aria-label="Remove existing loan"
-                        size="sm"
-                        className="text-destructive"
-                        onClick={() => {
-                          const next = [...form.existingLoans];
-                          next.splice(idx, 1);
-                          setForm({ ...form, existingLoans: next });
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </IconButton>
-                    </div>
-                  ))}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-                    <Input
-                      placeholder="Bank Name"
-                      value={newLoan.bank}
-                      onChange={(e) => setNewLoan({ ...newLoan, bank: e.target.value })}
-                    />
-                    <Input
-                      placeholder="Amount"
-                      value={newLoan.amount}
-                      onChange={(e) => setNewLoan({ ...newLoan, amount: e.target.value })}
-                    />
-                    <Input
-                      placeholder="EMI"
-                      value={newLoan.emi}
-                      onChange={(e) => setNewLoan({ ...newLoan, emi: e.target.value })}
-                    />
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        if (newLoan.bank && newLoan.amount) {
-                          setForm({ ...form, existingLoans: [...form.existingLoans, newLoan] });
-                          setNewLoan({ bank: '', amount: '', emi: '' });
-                        }
-                      }}
-                    >
-                      <Plus className="h-4 w-4" />
-                      Add
-                    </Button>
-                  </div>
-                </div>
-              </FormSection>
-
-              <FormSection title="Address & Banking">
                 <FormField label="Street Address" htmlFor="edit-address" className="sm:col-span-2">
                   <Input
                     id="edit-address"
@@ -1154,43 +1103,114 @@ export const LeadDetailsDialog = ({
                     onChange={(e) => setForm({ ...form, zipCode: e.target.value })}
                   />
                 </FormField>
-                <FormField label="Bank Name" htmlFor="edit-bankName">
-                  <Input
-                    id="edit-bankName"
-                    value={form.bankName}
-                    onChange={(e) => setForm({ ...form, bankName: e.target.value })}
-                  />
-                </FormField>
-                <FormField label="Account Holder" htmlFor="edit-accHolder">
-                  <Input
-                    id="edit-accHolder"
-                    value={form.accountHolder}
-                    onChange={(e) => setForm({ ...form, accountHolder: e.target.value })}
-                  />
-                </FormField>
-                <FormField label="Account Number" htmlFor="edit-accNumber">
-                  <Input
-                    id="edit-accNumber"
-                    value={form.accountNumber}
-                    onChange={(e) => setForm({ ...form, accountNumber: e.target.value })}
-                  />
-                </FormField>
-                <FormField label="IFSC Code" htmlFor="edit-ifsc">
-                  <Input
-                    id="edit-ifsc"
-                    value={form.ifsc}
-                    onChange={(e) => setForm({ ...form, ifsc: e.target.value })}
-                  />
-                </FormField>
-                <FormField label="Reason / Notes" htmlFor="edit-reason" className="sm:col-span-2">
+                <FormField label="Notes / Reason" htmlFor="edit-reason" className="sm:col-span-2">
                   <Textarea
                     id="edit-reason"
-                    rows={3}
+                    rows={2}
                     value={form.reason}
                     onChange={(e) => setForm({ ...form, reason: e.target.value })}
                   />
                 </FormField>
               </FormSection>
+
+              <DynamicLeadFields
+                config={effectiveDynamicConfig}
+                subcategory={editSubcategory}
+                onSubcategoryChange={setEditSubcategory}
+                values={editCustomValues}
+                onChange={(key, value) => {
+                  setEditCustomValues((prev) => ({ ...prev, [key]: value }));
+                  if (editErrors[key]) setEditErrors((prev) => ({ ...prev, [key]: '' }));
+                }}
+                errors={editErrors}
+                idPrefix="edit-dyn"
+              />
+
+              {(effectiveDynamicConfig?.categoryId === 'banking-finance' ||
+                form.existingLoans.length > 0 ||
+                Boolean(form.bankName || form.accountNumber || form.ifsc)) && (
+                <FormSection title="Banking & Existing Loans">
+                  <div className="sm:col-span-2 space-y-2">
+                    <span className="text-sm font-medium text-foreground">Existing Loans</span>
+                    {form.existingLoans.map((loan, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-sm">
+                        <span>
+                          {loan.bank || 'Unknown'} — ₹{loan.amount} (EMI: {loan.emi || '-'})
+                        </span>
+                        <IconButton
+                          aria-label="Remove existing loan"
+                          size="sm"
+                          className="text-destructive"
+                          onClick={() => {
+                            const next = [...form.existingLoans];
+                            next.splice(idx, 1);
+                            setForm({ ...form, existingLoans: next });
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </IconButton>
+                      </div>
+                    ))}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                      <Input
+                        placeholder="Bank Name"
+                        value={newLoan.bank}
+                        onChange={(e) => setNewLoan({ ...newLoan, bank: e.target.value })}
+                      />
+                      <Input
+                        placeholder="Amount"
+                        value={newLoan.amount}
+                        onChange={(e) => setNewLoan({ ...newLoan, amount: e.target.value })}
+                      />
+                      <Input
+                        placeholder="EMI"
+                        value={newLoan.emi}
+                        onChange={(e) => setNewLoan({ ...newLoan, emi: e.target.value })}
+                      />
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          if (newLoan.bank && newLoan.amount) {
+                            setForm({ ...form, existingLoans: [...form.existingLoans, newLoan] });
+                            setNewLoan({ bank: '', amount: '', emi: '' });
+                          }
+                        }}
+                      >
+                        <Plus className="h-4 w-4" />
+                        Add
+                      </Button>
+                    </div>
+                  </div>
+                  <FormField label="Bank Name" htmlFor="edit-bankName">
+                    <Input
+                      id="edit-bankName"
+                      value={form.bankName}
+                      onChange={(e) => setForm({ ...form, bankName: e.target.value })}
+                    />
+                  </FormField>
+                  <FormField label="Account Holder" htmlFor="edit-accHolder">
+                    <Input
+                      id="edit-accHolder"
+                      value={form.accountHolder}
+                      onChange={(e) => setForm({ ...form, accountHolder: e.target.value })}
+                    />
+                  </FormField>
+                  <FormField label="Account Number" htmlFor="edit-accNumber">
+                    <Input
+                      id="edit-accNumber"
+                      value={form.accountNumber}
+                      onChange={(e) => setForm({ ...form, accountNumber: e.target.value })}
+                    />
+                  </FormField>
+                  <FormField label="IFSC Code" htmlFor="edit-ifsc">
+                    <Input
+                      id="edit-ifsc"
+                      value={form.ifsc}
+                      onChange={(e) => setForm({ ...form, ifsc: e.target.value })}
+                    />
+                  </FormField>
+                </FormSection>
+              )}
 
               <FormActions>
                 <Button

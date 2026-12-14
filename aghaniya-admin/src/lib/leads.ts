@@ -1,7 +1,7 @@
 import { getDatabaseInstance, getStorageInstance } from './firebase';
 import { dispatchWebhookEvent, resolveLeadWebhookFlow } from './webhooks';
 import * as XLSX from 'xlsx';
-import type { ExistingLoanItem, Lead, LeadCategory, LeadData, LeadDocument, PipelineEntry } from './storage';
+import type { Lead, LeadCategory, LeadData, LeadDocument, PipelineEntry } from './storage';
 import {
   ref,
   push,
@@ -440,33 +440,43 @@ export async function migrateLocalLeadsToFirestore(): Promise<{ migrated: number
 
 export function exportLeadsToCSV(leads: Lead[]): string {
   if (!leads.length) return '';
+
+  const dynamicKeys: string[] = [];
+  const dynamicKeySet = new Set<string>();
+  leads.forEach((l) => {
+    const cf = l.data?.customFields;
+    if (cf && typeof cf === 'object') {
+      Object.keys(cf).forEach((k) => {
+        if (!dynamicKeySet.has(k)) {
+          dynamicKeySet.add(k);
+          dynamicKeys.push(k);
+        }
+      });
+    }
+  });
+
   const headers = [
-    'ID', 'Category', 'Date', 'Status', 'Assigned Agent', 'Assigned Agent ID', 'Updated By', 'Last Updated',
+    'ID', 'Category', 'Industry Category', 'Subcategory', 'Primary Offering',
+    'Date', 'Status', 'Assigned Agent', 'Assigned Agent ID', 'Updated By', 'Last Updated',
     'Full Name', 'Email', 'Mobile', 'Source', 'Message',
-    'Loan Type', 'Amount', 'Reason',
-    'Employment Type', 'Monthly Income',
+    'Amount / Budget', 'Reason / Notes',
     'Street Address', 'City', 'State', 'Zip Code',
-    'Bank Name', 'Account Holder', 'Account Number', 'IFSC',
-    'Existing Loans',
+    ...dynamicKeys.map((k) => k.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').trim()),
   ];
 
   const rows = leads.map((l) => {
     const d = l.data || {};
+    const cf = (d.customFields && typeof d.customFields === 'object' ? d.customFields : {}) as Record<
+      string,
+      string | string[]
+    >;
 
-    let loansStr = '';
-    if (d.existingLoans) {
-      if (Array.isArray(d.existingLoans)) {
-        loansStr = d.existingLoans
-          .map((loan: ExistingLoanItem) => `${loan.bank || 'Unknown'}: ${loan.amount || 0} (EMI: ${loan.emi || 0})`)
-          .join(' | ');
-      } else if (typeof d.existingLoans === 'string') {
-        loansStr = d.existingLoans;
-      }
-    }
-
-    return [
+    const baseCols = [
       l.id,
       l.category,
+      d.industryCategory || '',
+      d.industrySubcategory || '',
+      `"${String(d.primaryOffering || d.loanType || '').replace(/"/g, '""')}"`,
       new Date(l.timestamp).toLocaleDateString(),
       d.status || 'New',
       `"${String(d.assignedToName || d.assignedToEmail || '').replace(/"/g, '""')}"`,
@@ -478,21 +488,21 @@ export function exportLeadsToCSV(leads: Lead[]): string {
       d.mobile || '',
       d.source || '',
       `"${String(d.message || '').replace(/"/g, '""')}"`,
-      d.loanType || '',
       d.amount || d.loanAmount || '',
       `"${String(d.reason || '').replace(/"/g, '""')}"`,
-      d.employmentType || '',
-      d.monthlyIncome || '',
       `"${String(d.address || '').replace(/"/g, '""')}"`,
       d.city || '',
       d.state || '',
       d.zipCode || '',
-      d.bankName || '',
-      d.accountHolder || '',
-      `'${d.accountNumber || ''}`,
-      d.ifsc || '',
-      `"${loansStr.replace(/"/g, '""')}"`,
-    ].join(',');
+    ];
+
+    const dynCols = dynamicKeys.map((k) => {
+      const val = cf[k];
+      const str = Array.isArray(val) ? val.join('; ') : String(val ?? '');
+      return `"${str.replace(/"/g, '""')}"`;
+    });
+
+    return [...baseCols, ...dynCols].join(',');
   });
   return [headers.join(','), ...rows].join('\n');
 }

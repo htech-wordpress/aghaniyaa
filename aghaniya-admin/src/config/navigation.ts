@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Settings,
   Settings2,
+  SlidersHorizontal,
   Upload,
   User,
   Users,
@@ -48,6 +49,7 @@ export const ROUTE_TITLES: Record<string, { title: string; group?: string }> = {
   '/superadmin': { title: 'SuperAdmin Settings', group: 'Configuration' },
   '/superadmin/system': { title: 'System Settings', group: 'Configuration' },
   '/superadmin/webhooks': { title: 'Webhooks', group: 'Configuration' },
+  '/superadmin/industries': { title: 'Lead Fields & Options', group: 'Configuration' },
   '/superadmin/email': { title: 'Email Settings', group: 'Configuration' },
   '/superadmin/company': { title: 'Company Settings', group: 'Configuration' },
   '/settings': { title: 'Admin Settings', group: 'Configuration' },
@@ -77,6 +79,7 @@ export function getNavigationGroups(params: {
         label: 'Configuration',
         items: [
           { id: 'superadmin-system', label: 'System', path: '/superadmin/system', icon: Settings2 },
+          { id: 'superadmin-industries', label: 'Industry Config', path: '/superadmin/industries', icon: SlidersHorizontal },
           { id: 'superadmin-webhooks', label: 'Webhooks', path: '/superadmin/webhooks', icon: Webhook },
           { id: 'superadmin-email', label: 'Email', path: '/superadmin/email', icon: Mail },
           { id: 'superadmin-company', label: 'Company', path: '/superadmin/company', icon: Building2 },

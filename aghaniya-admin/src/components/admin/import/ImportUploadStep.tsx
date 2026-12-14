@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, FileSpreadsheet, RotateCcw, SlidersHorizontal }
 import { FileUploader, FormField } from '@/components/shared';
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, NativeSelect } from '@/components/ui';
 import { downloadDemoCSVTemplate } from '@/lib/demo_template';
+import type { IndustryCategoryConfig } from '@/lib/industryConfig';
 import {
   IMPORT_FIELD_DEFINITIONS,
   VALID_LEAD_CATEGORIES,
@@ -19,6 +20,7 @@ interface ImportUploadStepProps {
   mapping: ColumnMapping;
   defaultCategory: LeadCategory;
   defaultSource: string;
+  industryConfig?: IndustryCategoryConfig | null;
   onFileSelect: (file: File) => void;
   onResetFile: () => void;
   onMappingChange: (field: ImportFieldKey, columnIndex: number | undefined) => void;
@@ -41,6 +43,7 @@ export function ImportUploadStep({
   mapping,
   defaultCategory,
   defaultSource,
+  industryConfig,
   onFileSelect,
   onResetFile,
   onMappingChange,
@@ -50,6 +53,53 @@ export function ImportUploadStep({
   const [showMapping, setShowMapping] = useState(false);
 
   const mappedFieldCount = Object.values(mapping).filter((v) => v !== undefined && v >= 0).length;
+
+  const primaryOptions =
+    industryConfig?.fields.find((f) => f.fieldKey === industryConfig.primaryTypeFieldKey)?.options ||
+    [];
+
+  const handleDownloadTemplate = () => {
+    if (!industryConfig) {
+      downloadDemoCSVTemplate();
+      return;
+    }
+    const headers = [
+      'Full Name',
+      'Email',
+      'Mobile',
+      'City',
+      'State',
+      'Assigned Agent',
+      ...(industryConfig.subcategories.length > 0 ? ['Subcategory'] : []),
+      ...industryConfig.fields.filter((f) => f.isActive !== false).map((f) => f.label),
+    ];
+    const row1 = [
+      'Aarav Sharma',
+      'aarav@example.com',
+      '9876543210',
+      'Mumbai',
+      'Maharashtra',
+      '',
+      ...(industryConfig.subcategories.length > 0 ? [industryConfig.subcategories[0].label] : []),
+      ...industryConfig.fields
+        .filter((f) => f.isActive !== false)
+        .map((f) =>
+          f.options && f.options.length > 0
+            ? f.options[0].value
+            : f.fieldType === 'currency' || f.fieldType === 'number'
+              ? f.placeholder || '500000'
+              : f.placeholder || 'Sample Value'
+        ),
+    ];
+    const csv = [headers.join(','), row1.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${industryConfig.categoryId}_leads_template.csv`;
+    link.click();
+    window.URL.revokeObjectURL(url);
+  };
 
   return (
     <Card>
@@ -65,7 +115,7 @@ export function ImportUploadStep({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => downloadDemoCSVTemplate()}
+            onClick={handleDownloadTemplate}
           >
             <FileSpreadsheet className="h-4 w-4" />
             Download Demo CSV
@@ -154,11 +204,19 @@ export function ImportUploadStep({
                   value={defaultCategory}
                   onChange={(e) => onDefaultCategoryChange(e.target.value as LeadCategory)}
                 >
-                  {VALID_LEAD_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
+                  {primaryOptions.length > 0
+                    ? primaryOptions
+                        .filter((o) => o.isActive !== false)
+                        .map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))
+                    : VALID_LEAD_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
                 </NativeSelect>
               </FormField>
             </div>

@@ -1,6 +1,10 @@
 import { getAuth } from 'firebase/auth';
 import * as XLSX from 'xlsx';
 import { saveLeadAsync, type AgentAssignmentTarget } from './leads';
+import {
+  buildLeadIndustryStoragePayload,
+  type IndustryCategoryConfig,
+} from './industryConfig';
 import type { LeadCategory, LeadData } from './storage';
 
 export type ImportFieldKey =
@@ -254,13 +258,26 @@ export function resolveAgentFromHint(hint: string, agents: AgentOption[]): Agent
 
 export function buildPreparedRows(params: {
   rows: string[][];
+  headers?: string[];
   mapping: ColumnMapping;
   defaultCategory: LeadCategory;
   defaultSource: string;
   agents: AgentOption[];
   manualOverrides: Record<number, string>;
+  industryConfig?: IndustryCategoryConfig | null;
 }): PreparedImportRow[] {
-  const { rows, mapping, defaultCategory, defaultSource, agents, manualOverrides } = params;
+  const {
+    rows,
+    headers = [],
+    mapping,
+    defaultCategory,
+    defaultSource,
+    agents,
+    manualOverrides,
+    industryConfig,
+  } = params;
+
+  const normalizedHeaders = headers.map((h) => h.trim().toLowerCase());
 
   return rows.map((parts, idx) => {
     const rowNumber = idx + 1;
@@ -311,6 +328,60 @@ export function buildPreparedRows(params: {
         ? manualOverrides[rowNumber]
         : matchedCsvAgent?.id || '';
 
+    let dynamicPayload: ReturnType<typeof buildLeadIndustryStoragePayload> | null = null;
+    if (industryConfig) {
+      const customValues: Record<string, string | string[]> = {};
+      let rowSubcategory = '';
+      const subIdx = normalizedHeaders.findIndex((h) => h === 'subcategory' || h === 'industry subcategory');
+      if (subIdx >= 0 && parts[subIdx]) {
+        const rawSub = String(parts[subIdx]).trim().toLowerCase();
+        const matchedSub = industryConfig.subcategories.find(
+          (s) => s.id.toLowerCase() === rawSub || s.label.toLowerCase() === rawSub
+        );
+        rowSubcategory = matchedSub ? matchedSub.id : rawSub;
+      }
+
+      industryConfig.fields.forEach((f) => {
+        const colIdx = normalizedHeaders.findIndex(
+          (h) => h === f.label.toLowerCase() || h === f.fieldKey.toLowerCase()
+        );
+        let rawStr = colIdx >= 0 ? String(parts[colIdx] ?? '').trim() : '';
+        if (!rawStr && f.fieldKey === industryConfig.primaryTypeFieldKey && loanType) {
+          rawStr = loanType;
+        }
+        if (!rawStr && f.fieldKey === industryConfig.primaryValueFieldKey && amount) {
+          rawStr = amount;
+        }
+        if (!rawStr) return;
+
+        if (f.fieldType === 'multiselect') {
+          customValues[f.fieldKey] = rawStr
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+        } else if (f.fieldType === 'select' && f.options) {
+          const matchedOpt = f.options.find(
+            (o) => o.value.toLowerCase() === rawStr.toLowerCase() || o.label.toLowerCase() === rawStr.toLowerCase()
+          );
+          customValues[f.fieldKey] = matchedOpt ? matchedOpt.value : rawStr;
+        } else {
+          customValues[f.fieldKey] = rawStr;
+        }
+      });
+
+      dynamicPayload = buildLeadIndustryStoragePayload({
+        config: industryConfig,
+        subcategory: rowSubcategory,
+        customValues,
+      });
+    }
+
+    const effectiveOffering =
+      dynamicPayload?.primaryOffering ||
+      loanType ||
+      (industryConfig?.categoryId === 'banking-finance' ? category : '');
+    const effectiveAmount = dynamicPayload?.amount || amount;
+
     const data: LeadData = {
       fullName,
       name: fullName,
@@ -321,30 +392,41 @@ export function buildPreparedRows(params: {
       address: getVal('address'),
       zipCode: getVal('zipCode'),
       message: getVal('message'),
-      loanType,
-      amount,
-      loanAmount: amount,
       reason: getVal('reason'),
-      employmentType: getVal('employmentType'),
-      monthlyIncome: getVal('monthlyIncome'),
-      bankName: getVal('bankName'),
-      accountHolder: getVal('accountHolder'),
-      accountNumber: getVal('accountNumber'),
-      ifsc: getVal('ifsc'),
-      existingLoans: getVal('existingLoans'),
+      ...(industryConfig
+        ? Object.fromEntries(
+            Object.entries(dynamicPayload || {}).filter(([, v]) => v !== undefined)
+          )
+        : {
+            loanType,
+            amount,
+            loanAmount: amount,
+            employmentType: getVal('employmentType'),
+            monthlyIncome: getVal('monthlyIncome'),
+            bankName: getVal('bankName'),
+            accountHolder: getVal('accountHolder'),
+            accountNumber: getVal('accountNumber'),
+            ifsc: getVal('ifsc'),
+            existingLoans: getVal('existingLoans'),
+          }),
       source,
       status: 'New',
     };
 
+    const resolvedRowCategory =
+      (dynamicPayload?.primaryOffering as LeadCategory) ||
+      (industryConfig?.categoryId as LeadCategory) ||
+      category;
+
     return {
       rowNumber,
       raw: parts,
-      category,
+      category: resolvedRowCategory,
       fullName,
       email,
       mobile,
-      loanType,
-      amount,
+      loanType: effectiveOffering,
+      amount: effectiveAmount,
       city,
       state,
       source,

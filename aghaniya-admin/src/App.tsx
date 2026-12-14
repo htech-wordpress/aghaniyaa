@@ -23,6 +23,7 @@ const AdminImportLeads = lazy(() => import('@/pages/AdminImportLeads').then((m) 
 const AdminSuperAdminSettings = lazy(() => import('@/pages/AdminSuperAdminSettings').then((m) => ({ default: m.AdminSuperAdminSettings })));
 const AdminAgents = lazy(() => import('@/pages/AdminAgents').then((m) => ({ default: m.AdminAgents })));
 const AdminBrands = lazy(() => import('@/pages/AdminBrands').then((m) => ({ default: m.AdminBrands })));
+const AdminIndustryConfig = lazy(() => import('@/pages/AdminIndustryConfig').then((m) => ({ default: m.AdminIndustryConfig })));
 const AgentSelfLeads = lazy(() => import('@/pages/AgentSelfLeads').then((m) => ({ default: m.AgentSelfLeads })));
 const AgentContactManager = lazy(() => import('@/pages/AgentContactManager').then((m) => ({ default: m.AgentContactManager })));
 const AgentUserProfile = lazy(() => import('@/pages/AgentUserProfile').then((m) => ({ default: m.AgentUserProfile })));
@@ -92,6 +93,7 @@ function App() {
                     <Route path="/superadmin" element={<ProtectedRoute requiredModule="superadmin"><AdminSuperAdminSettings /></ProtectedRoute>} />
                     <Route path="/superadmin/system" element={<ProtectedRoute requiredModule="superadmin"><AdminSuperAdminSettings section="system" /></ProtectedRoute>} />
                     <Route path="/superadmin/webhooks" element={<ProtectedRoute requiredModule="superadmin"><AdminSuperAdminSettings section="webhooks" /></ProtectedRoute>} />
+                    <Route path="/superadmin/industries" element={<ProtectedRoute requiredModule="superadmin"><AdminIndustryConfig /></ProtectedRoute>} />
                     <Route path="/superadmin/email" element={<ProtectedRoute requiredModule="superadmin"><AdminSuperAdminSettings section="email" /></ProtectedRoute>} />
                     <Route path="/superadmin/company" element={<ProtectedRoute requiredModule="superadmin"><AdminSuperAdminSettings section="company" /></ProtectedRoute>} />
                     <Route path="/export" element={<ProtectedRoute requiredModule={['leads_website', 'leads_manual']} disallowSuperAdmin><AdminExportLeads /></ProtectedRoute>} />

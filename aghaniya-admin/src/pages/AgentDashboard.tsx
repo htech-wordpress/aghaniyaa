@@ -20,7 +20,9 @@ import {
   CardTitle,
 } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
+import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
 import { getDatabaseInstance } from '@/lib/firebase';
+import { getLeadPrimaryOfferingDisplay, getLeadPrimaryValueNumber } from '@/lib/industryConfig';
 import { getLeadOriginMeta } from '@/lib/leads';
 import {
   computeLeadStats,
@@ -77,6 +79,7 @@ interface ChartPoint {
 export function AgentDashboard() {
   const navigate = useNavigate();
   const { currentAgent, isManager } = useAgent();
+  const { config } = useBrandIndustryConfig();
   const [assignedLeads, setAssignedLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -166,7 +169,10 @@ export function AgentDashboard() {
       const rawStatus = (lead.data?.status || 'New').trim().toLowerCase();
       statusCounts[rawStatus] = (statusCounts[rawStatus] || 0) + 1;
 
-      const rawCategory = lead.category || lead.data?.loanType || 'other';
+      const rawCategory =
+        getLeadPrimaryOfferingDisplay(lead, config).label !== '-'
+          ? getLeadPrimaryOfferingDisplay(lead, config).label
+          : lead.category || 'other';
       categoryCounts[rawCategory] = (categoryCounts[rawCategory] || 0) + 1;
     });
 
@@ -186,7 +192,7 @@ export function AgentDashboard() {
     }));
 
     return { trend, status, category };
-  }, [assignedLeads]);
+  }, [assignedLeads, config]);
 
   const recentLeads = useMemo(() => assignedLeads.slice(0, 5), [assignedLeads]);
 
@@ -483,15 +489,16 @@ export function AgentDashboard() {
                                   <Badge variant={origin.badgeVariant}>{origin.label}</Badge>
                                 </div>
                                 <p className="text-xs text-muted-foreground">
-                                  {lead.data?.loanType || lead.category} •{' '}
+                                  {getLeadPrimaryOfferingDisplay(lead, config).label} •{' '}
                                   {lead.data?.mobile || lead.data?.email || 'No contact'} •{' '}
                                   {new Date(lead.timestamp).toLocaleDateString()}
                                 </p>
                               </div>
                               <span className="text-xs font-medium tabular-nums text-muted-foreground shrink-0">
-                                {lead.data?.loanAmount || lead.data?.amount
-                                  ? formatCurrencyINR(Number(lead.data?.loanAmount || lead.data?.amount || 0))
-                                  : '-'}
+                                {(() => {
+                                  const amt = getLeadPrimaryValueNumber(lead, config);
+                                  return amt !== null ? formatCurrencyINR(amt) : '-';
+                                })()}
                               </span>
                             </div>
                           );

@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Settings2,
   Shield,
+  SlidersHorizontal,
   Users,
   Webhook,
 } from 'lucide-react';
@@ -478,6 +479,15 @@ export function SuperAdminDashboard() {
                                 >
                                   <Settings2 className="h-3.5 w-3.5" />
                                   Limits
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={!brand.category}
+                                  onClick={() => navigate(`/superadmin/industries?brandId=${brand.id}`)}
+                                >
+                                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                                  Lead Fields
                                 </Button>
                                 <Button
                                   size="sm"

@@ -118,6 +118,7 @@ export function normalizeLeadRecord(id: string, raw: RawRTDBLead): Lead & {
       email: raw.email || '',
       mobile: raw.mobile || raw.phone || '',
       loanType: raw.loanType || raw.category || '',
+      primaryOffering: raw.loanType || raw.category || '',
       amount: raw.amount ?? raw.loanAmount ?? '',
       loanAmount: raw.loanAmount ?? raw.amount ?? '',
       status: raw.status || 'New',

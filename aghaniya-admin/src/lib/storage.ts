@@ -83,6 +83,11 @@ export interface LeadData {
   createdByName?: string;
   assignedByRole?: 'admin' | 'manager' | 'superadmin';
   assignedByName?: string;
+  industryCategory?: string;
+  industrySubcategory?: string;
+  primaryOffering?: string;
+  customFields?: Record<string, string | string[]>;
+  configVersion?: number;
   brandId?: string;
   brandName?: string;
   updatedBy?: string;

@@ -6,36 +6,50 @@ import { FormActions, FormField, PageContainer, PageHeader } from '@/components/
 import { Button, Card, CardContent, NativeSelect } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
 import { useBrand } from '@/hooks/useBrand';
+import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
 import { useToast } from '@/hooks/useToast';
-import { exportLeadsToCSV, getAllLeadsAsync, getLeadsByCategoryAsync } from '@/lib/leads';
-import type { LeadCategory } from '@/lib/storage';
+import { getLeadPrimaryOfferingDisplay } from '@/lib/industryConfig';
+import { exportLeadsToCSV, getAllLeadsAsync } from '@/lib/leads';
 
 export function AdminExportLeads() {
   const [category, setCategory] = useState<string>('all');
   const [exporting, setExporting] = useState(false);
   const { currentAgent } = useAgent();
   const { activeBrand } = useBrand();
+  const { config, hasBrandCategory, categoryLabel, primaryTypeField } = useBrandIndustryConfig();
   const scopedBrandId = activeBrand?.id || currentAgent?.brandId || '';
   const navigate = useNavigate();
   const toast = useToast();
 
+  const optionChoices = hasBrandCategory && primaryTypeField?.options
+    ? primaryTypeField.options.filter((o) => o.isActive !== false)
+    : [];
+
   const handleDownload = async () => {
     setExporting(true);
     try {
-      const rawLeads =
-        category === 'all'
-          ? (await getAllLeadsAsync()).filter(
-              (l) => !String(l.data?.source || '').toLowerCase().includes('manual')
-            )
-          : await getLeadsByCategoryAsync(category as LeadCategory);
-
-      const leads = scopedBrandId
+      const rawLeads = await getAllLeadsAsync();
+      const brandScoped = scopedBrandId
         ? rawLeads.filter((l) => (l.brandId || l.data?.brandId) === scopedBrandId)
         : rawLeads;
 
+      const leads =
+        category === 'all'
+          ? brandScoped
+          : brandScoped.filter((l) => {
+              if (category === 'contact' || category === 'careers') {
+                return l.category === category;
+              }
+              const disp = getLeadPrimaryOfferingDisplay(l, config);
+              return (
+                l.category === category ||
+                disp.raw.toLowerCase() === category.toLowerCase()
+              );
+            });
+
       const csv = exportLeadsToCSV(leads);
       if (!csv) {
-        toast.warning('No leads to export', 'No records matched the selected category.');
+        toast.warning('No leads to export', 'No records matched the selected filter.');
         return;
       }
 
@@ -43,7 +57,7 @@ export function AdminExportLeads() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `leads_${category === 'all' ? 'website' : category}_${new Date().toISOString().split('T')[0]}.csv`;
+      link.download = `leads_${category === 'all' ? 'all' : category}_${new Date().toISOString().split('T')[0]}.csv`;
       link.click();
       window.URL.revokeObjectURL(url);
       toast.success(`Exported ${leads.length} leads`);
@@ -60,16 +74,24 @@ export function AdminExportLeads() {
       <PageContainer maxWidth="lg">
         <PageHeader
           title="Export Leads (CSV)"
-          subtitle="Download website or category-specific leads in CSV format."
+          subtitle={
+            hasBrandCategory
+              ? `Download ${categoryLabel} or inquiry leads in CSV format.`
+              : 'Download brand leads in CSV format.'
+          }
           breadcrumbs={[{ label: 'Leads', to: '/leads/website' }, { label: 'Export Leads' }]}
         />
 
         <Card>
           <CardContent className="p-6 space-y-6">
             <FormField
-              label="Lead Category"
+              label={primaryTypeField?.label || 'Lead Filter'}
               htmlFor="export-category"
-              description="Select All (Website Leads) to exclude manual entries, or choose a specific category."
+              description={
+                hasBrandCategory
+                  ? `Options shown match ${categoryLabel} configuration.`
+                  : 'Filter by lead type before downloading CSV.'
+              }
               className="max-w-sm"
             >
               <NativeSelect
@@ -77,17 +99,14 @@ export function AdminExportLeads() {
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
               >
-                <option value="all">All (Website Leads)</option>
-                <option value="home-loan">Home Loan</option>
-                <option value="personal-loan">Personal Loan</option>
-                <option value="business-loan">Business Loan</option>
-                <option value="education-loan">Education Loan</option>
-                <option value="car-loan">Car Loan</option>
-                <option value="gold-loan">Gold Loan</option>
-                <option value="loan-against-property">Loan against Property</option>
-                <option value="credit-card">Credit Cards</option>
-                <option value="contact">Contact Form</option>
-                <option value="careers">Careers</option>
+                <option value="all">All Brand Leads</option>
+                {optionChoices.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+                <option value="contact">Contact Inquiries</option>
+                <option value="careers">Job Applications</option>
               </NativeSelect>
             </FormField>
 

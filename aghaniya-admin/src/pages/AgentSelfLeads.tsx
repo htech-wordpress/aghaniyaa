@@ -6,8 +6,10 @@ import {
   AccessDeniedState,
   ConfirmationDialog,
   DataTable,
+  DynamicLeadFields,
   FormActions,
   FormField,
+  FormSection,
   MetricCard,
   PageContainer,
   PageHeader,
@@ -30,8 +32,15 @@ import {
   Textarea,
 } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
+import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
 import { useToast } from '@/hooks/useToast';
 import { getDatabaseInstance } from '@/lib/firebase';
+import {
+  buildLeadIndustryStoragePayload,
+  getLeadPrimaryOfferingDisplay,
+  getLeadPrimaryValueNumber,
+  validateDynamicLeadFields,
+} from '@/lib/industryConfig';
 import { getLeadOriginMeta } from '@/lib/leads';
 import type { Lead, LeadCategory, LeadData } from '@/lib/storage';
 import { ref, get, push, update, child } from 'firebase/database';
@@ -48,6 +57,8 @@ interface LegacyLeadRaw extends LeadData {
 
 export function AgentSelfLeads() {
   const { currentAgent, loading: agentLoading } = useAgent();
+  const { config, hasBrandCategory, categoryLabel, primaryTypeField, primaryValueField } =
+    useBrandIndustryConfig();
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const qLeadId = searchParams.get('leadId');
@@ -65,13 +76,13 @@ export function AgentSelfLeads() {
     name: '',
     email: '',
     phone: '',
-    loanType: 'home-loan',
-    loanAmount: '',
     city: '',
     state: '',
     notes: '',
     status: 'New',
   });
+  const [industrySubcategory, setIndustrySubcategory] = useState('');
+  const [customValues, setCustomValues] = useState<Record<string, string | string[]>>({});
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   const loadLeads = useCallback(async () => {
@@ -164,19 +175,30 @@ export function AgentSelfLeads() {
     }
   }, [leads, qLeadId, selectedLead?.id]);
 
-  const saveLead = async (data: typeof formData) => {
+  const saveLead = async (
+    data: typeof formData,
+    dynamicSubcategory = industrySubcategory,
+    dynamicValues = customValues
+  ) => {
     const db = getDatabaseInstance();
     if (!db || !currentAgent) return;
 
     const timestamp = new Date().toISOString();
+    const dynamicPayload = buildLeadIndustryStoragePayload({
+      config: hasBrandCategory ? config : null,
+      subcategory: dynamicSubcategory,
+      customValues: dynamicValues,
+    });
+
+    const cleanedDynamic = Object.fromEntries(
+      Object.entries(dynamicPayload).filter(([, v]) => v !== undefined)
+    );
+
     const leadData: LeadData = {
       fullName: data.name,
       name: data.name,
       email: data.email,
       mobile: data.phone,
-      loanType: data.loanType,
-      loanAmount: data.loanAmount,
-      amount: data.loanAmount,
       city: data.city,
       state: data.state,
       reason: data.notes,
@@ -190,12 +212,18 @@ export function AgentSelfLeads() {
       assignedToAgentId: currentAgent.agentId,
       assignedToName: currentAgent.name,
       assignedToEmail: currentAgent.email,
+      ...cleanedDynamic,
       documents: [],
       pipeline: [{ status: data.status, date: timestamp, comment: 'Lead created by agent', updatedBy: currentAgent.email }],
     };
 
+    const resolvedCategory =
+      (dynamicPayload.primaryOffering as LeadCategory) ||
+      (config?.categoryId as LeadCategory) ||
+      'contact';
+
     await push(ref(db, 'leads'), {
-      category: (data.loanType as LeadCategory) || 'contact',
+      category: resolvedCategory,
       timestamp,
       createdAt: timestamp,
       assignedTo: currentAgent.id,
@@ -212,13 +240,13 @@ export function AgentSelfLeads() {
       name: '',
       email: '',
       phone: '',
-      loanType: 'home-loan',
-      loanAmount: '',
       city: '',
       state: '',
       notes: '',
       status: 'New',
     });
+    setIndustrySubcategory('');
+    setCustomValues({});
     setFormErrors({});
   };
 
@@ -228,13 +256,22 @@ export function AgentSelfLeads() {
     if (!formData.name.trim()) errs.name = 'Full name is required';
     if (!formData.email.trim()) errs.email = 'Email is required';
     if (!formData.phone.trim()) errs.phone = 'Phone number is required';
-    if (!formData.loanAmount.trim()) errs.loanAmount = 'Loan amount is required';
+    if (hasBrandCategory && config) {
+      Object.assign(
+        errs,
+        validateDynamicLeadFields({
+          config,
+          subcategory: industrySubcategory,
+          values: customValues,
+        })
+      );
+    }
     setFormErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
     setSubmitting(true);
     try {
-      await saveLead(formData);
+      await saveLead(formData, industrySubcategory, customValues);
       toast.success('Lead added successfully');
       setIsDialogOpen(false);
       resetForm();
@@ -247,34 +284,50 @@ export function AgentSelfLeads() {
   };
 
   const handleDownloadSample = () => {
-    const sampleData = [
-      {
-        'Full Name': 'John Doe',
-        Email: 'john@example.com',
-        Phone: '9876543210',
-        'Loan Type': 'home-loan',
-        'Loan Amount': 500000,
-        City: 'Mumbai',
-        State: 'Maharashtra',
-        Status: 'New',
-        Notes: 'Urgent requirement',
-      },
-      {
-        'Full Name': 'Jane Smith',
-        Email: 'jane@example.com',
-        Phone: '9123456780',
-        'Loan Type': 'personal-loan',
-        'Loan Amount': 100000,
-        City: 'Delhi',
-        State: 'Delhi',
-        Status: 'Contacted',
-        Notes: 'Call after 6 PM',
-      },
-    ];
-    const ws = XLSX.utils.json_to_sheet(sampleData);
+    const baseRow1: Record<string, unknown> = {
+      'Full Name': 'John Doe',
+      Email: 'john@example.com',
+      Phone: '9876543210',
+      City: 'Mumbai',
+      State: 'Maharashtra',
+      Status: 'New',
+      Notes: 'Urgent requirement',
+    };
+    const baseRow2: Record<string, unknown> = {
+      'Full Name': 'Jane Smith',
+      Email: 'jane@example.com',
+      Phone: '9123456780',
+      City: 'Delhi',
+      State: 'Delhi',
+      Status: 'Contacted',
+      Notes: 'Follow up scheduled',
+    };
+
+    if (hasBrandCategory && config) {
+      if (config.subcategories.length > 0) {
+        baseRow1.Subcategory = config.subcategories[0].label;
+        baseRow2.Subcategory = config.subcategories[1]?.label || config.subcategories[0].label;
+      }
+      config.fields
+        .filter((f) => f.isActive !== false)
+        .forEach((f) => {
+          if (f.options && f.options.length > 0) {
+            baseRow1[f.label] = f.options[0].value;
+            baseRow2[f.label] = (f.options[1] || f.options[0]).value;
+          } else if (f.fieldType === 'currency' || f.fieldType === 'number') {
+            baseRow1[f.label] = f.placeholder || 500000;
+            baseRow2[f.label] = f.placeholder || 250000;
+          } else {
+            baseRow1[f.label] = f.placeholder || 'Sample Value';
+            baseRow2[f.label] = '';
+          }
+        });
+    }
+
+    const ws = XLSX.utils.json_to_sheet([baseRow1, baseRow2]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Leads');
-    XLSX.writeFile(wb, 'Leads_Import_Sample.xlsx');
+    XLSX.writeFile(wb, `${config ? config.categoryId : 'common'}_leads_sample.xlsx`);
   };
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -300,16 +353,44 @@ export function AgentSelfLeads() {
           name: String(row['Full Name'] || row['Name'] || ''),
           email: String(row['Email'] || ''),
           phone: String(row['Phone'] || row['Mobile'] || ''),
-          loanType: String(row['Loan Type'] || 'home-loan').toLowerCase().replace(' ', '-'),
-          loanAmount: String(row['Loan Amount'] || ''),
           city: String(row['City'] || ''),
           state: String(row['State'] || ''),
           notes: String(row['Notes'] || ''),
           status: String(row['Status'] || 'New'),
         };
 
+        let rowSubcategory = '';
+        const rowDynamicValues: Record<string, string | string[]> = {};
+        if (hasBrandCategory && config) {
+          const rawSub = String(row['Subcategory'] || '').trim().toLowerCase();
+          if (rawSub) {
+            const matchedSub = config.subcategories.find(
+              (s) => s.id.toLowerCase() === rawSub || s.label.toLowerCase() === rawSub
+            );
+            rowSubcategory = matchedSub ? matchedSub.id : rawSub;
+          }
+          config.fields.forEach((f) => {
+            const rawCell = row[f.label] ?? row[f.fieldKey];
+            if (rawCell === undefined || rawCell === null || String(rawCell).trim() === '') return;
+            const rawStr = String(rawCell).trim();
+            if (f.fieldType === 'multiselect') {
+              rowDynamicValues[f.fieldKey] = rawStr
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
+            } else if (f.fieldType === 'select' && f.options) {
+              const matchedOpt = f.options.find(
+                (o) => o.value.toLowerCase() === rawStr.toLowerCase() || o.label.toLowerCase() === rawStr.toLowerCase()
+              );
+              rowDynamicValues[f.fieldKey] = matchedOpt ? matchedOpt.value : rawStr;
+            } else {
+              rowDynamicValues[f.fieldKey] = rawStr;
+            }
+          });
+        }
+
         if (leadInput.name && (leadInput.email || leadInput.phone)) {
-          await saveLead(leadInput);
+          await saveLead(leadInput, rowSubcategory, rowDynamicValues);
           successCount++;
         }
       }
@@ -330,9 +411,12 @@ export function AgentSelfLeads() {
     if (!db) return;
 
     try {
+      const cleanedData = Object.fromEntries(
+        Object.entries(updatedLead.data || {}).filter(([, v]) => v !== undefined)
+      );
       await update(child(ref(db, 'leads'), updatedLead.id), {
         category: updatedLead.category,
-        data: updatedLead.data,
+        data: cleanedData,
         updatedAt: new Date().toISOString(),
       });
       toast.success('Lead updated');
@@ -395,24 +479,26 @@ export function AgentSelfLeads() {
       ),
     },
     {
-      id: 'loanType',
-      header: 'Loan Type',
+      id: 'primaryOffering',
+      header: primaryTypeField?.label || 'Category Option',
       sortable: true,
-      accessor: (l) => String(l.data.loanType || ''),
+      accessor: (l) => getLeadPrimaryOfferingDisplay(l, config).label,
       cell: (lead) => (
-        <span className="capitalize">{(lead.data.loanType || '').replace(/-/g, ' ') || '-'}</span>
+        <span className="capitalize">
+          {getLeadPrimaryOfferingDisplay(lead, config).label}
+        </span>
       ),
     },
     {
       id: 'amount',
-      header: 'Amount',
+      header: primaryValueField?.label || 'Estimated Value',
       sortable: true,
-      accessor: (l) => Number(l.data.amount || l.data.loanAmount || 0),
+      accessor: (l) => getLeadPrimaryValueNumber(l, config) ?? 0,
       cell: (lead) => {
-        const val = lead.data.amount || lead.data.loanAmount;
+        const val = getLeadPrimaryValueNumber(lead, config);
         return (
           <span className="tabular-nums font-medium">
-            {val ? `₹${parseInt(String(val), 10).toLocaleString('en-IN')}` : '-'}
+            {val !== null ? `₹${val.toLocaleString('en-IN')}` : '-'}
           </span>
         );
       },
@@ -626,7 +712,7 @@ export function AgentSelfLeads() {
                   </div>
                   <div className="flex items-center justify-between border-t border-border pt-2.5">
                     <span className="text-xs text-muted-foreground capitalize">
-                      {(lead.data.loanType || '').replace(/-/g, ' ')}
+                      {getLeadPrimaryOfferingDisplay(lead, config).label}
                     </span>
                     <div className="flex gap-1.5">
                       <Button size="sm" variant="outline" onClick={() => setSelectedLead(lead)}>
@@ -659,14 +745,18 @@ export function AgentSelfLeads() {
             }
           }}
         >
-          <DialogContent className="max-w-2xl" preventDismiss={submitting}>
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" preventDismiss={submitting}>
             <DialogHeader>
               <DialogTitle>Add New Lead</DialogTitle>
-              <DialogDescription>Create a new lead assigned to your account.</DialogDescription>
+              <DialogDescription>
+                {hasBrandCategory
+                  ? `Create a ${categoryLabel} lead assigned to your account.`
+                  : 'Create a new lead assigned to your account.'}
+              </DialogDescription>
             </DialogHeader>
 
-            <form onSubmit={(e) => void handleSimpleAdd(e)} className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <form onSubmit={(e) => void handleSimpleAdd(e)} className="space-y-5">
+              <FormSection title="Common Information">
                 <FormField label="Full Name" htmlFor="self-name" required error={formErrors.name}>
                   <Input
                     id="self-name"
@@ -696,29 +786,6 @@ export function AgentSelfLeads() {
                     placeholder="+91 9876543210"
                   />
                 </FormField>
-                <FormField label="Loan Type" htmlFor="self-loanType" required>
-                  <NativeSelect
-                    id="self-loanType"
-                    value={formData.loanType}
-                    onChange={(e) => setFormData({ ...formData, loanType: e.target.value })}
-                  >
-                    <option value="home-loan">Home Loan</option>
-                    <option value="personal-loan">Personal Loan</option>
-                    <option value="business-loan">Business Loan</option>
-                    <option value="car-loan">Car Loan</option>
-                    <option value="education-loan">Education Loan</option>
-                    <option value="gold-loan">Gold Loan</option>
-                  </NativeSelect>
-                </FormField>
-                <FormField label="Loan Amount" htmlFor="self-amount" required error={formErrors.loanAmount}>
-                  <Input
-                    id="self-amount"
-                    value={formData.loanAmount}
-                    error={Boolean(formErrors.loanAmount)}
-                    onChange={(e) => setFormData({ ...formData, loanAmount: e.target.value })}
-                    placeholder="500000"
-                  />
-                </FormField>
                 <FormField label="Status" htmlFor="self-status" required>
                   <NativeSelect
                     id="self-status"
@@ -746,7 +813,7 @@ export function AgentSelfLeads() {
                     onChange={(e) => setFormData({ ...formData, state: e.target.value })}
                   />
                 </FormField>
-                <FormField label="Notes" htmlFor="self-notes" className="sm:col-span-2">
+                <FormField label="Notes / Requirement Summary" htmlFor="self-notes" className="sm:col-span-2">
                   <Textarea
                     id="self-notes"
                     rows={3}
@@ -755,7 +822,22 @@ export function AgentSelfLeads() {
                     placeholder="Additional notes..."
                   />
                 </FormField>
-              </div>
+              </FormSection>
+
+              <DynamicLeadFields
+                config={hasBrandCategory ? config : null}
+                subcategory={industrySubcategory}
+                onSubcategoryChange={setIndustrySubcategory}
+                values={customValues}
+                onChange={(key, value) => {
+                  setCustomValues((prev) => ({ ...prev, [key]: value }));
+                  if (formErrors[key]) {
+                    setFormErrors((prev) => ({ ...prev, [key]: '' }));
+                  }
+                }}
+                errors={formErrors}
+                idPrefix="self-dyn"
+              />
 
               <FormActions>
                 <Button variant="outline" onClick={() => setIsDialogOpen(false)} disabled={submitting}>
@@ -790,7 +872,6 @@ export function AgentSelfLeads() {
               }
             }}
             onUpdate={handleComplexUpdate}
-            hideDetailsTab={true}
           />
         )}
 

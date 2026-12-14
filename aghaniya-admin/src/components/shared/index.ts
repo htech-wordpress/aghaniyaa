@@ -1,6 +1,7 @@
 export * from './BrandLogo';
 export * from './ConfirmationDialog';
 export * from './DataTable';
+export * from './DynamicLeadFields';
 export * from './ErrorBoundary';
 export * from './FeedbackStates';
 export * from './FilterBar';

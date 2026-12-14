@@ -11,6 +11,7 @@ import { FormActions, MetricCard, PageContainer, PageHeader } from '@/components
 import { Button, Card, CardContent, Progress } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
 import { useBrand } from '@/hooks/useBrand';
+import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
 import { useToast } from '@/hooks/useToast';
 import { getDatabaseInstance } from '@/lib/firebase';
 import {
@@ -49,6 +50,7 @@ export function AdminImportLeads() {
   const navigate = useNavigate();
   const { currentAgent, isManager, isSuperAdmin } = useAgent();
   const { activeBrand } = useBrand();
+  const { config, hasBrandCategory } = useBrandIndustryConfig();
   const scopedBrandId = activeBrand?.id || currentAgent?.brandId || '';
   const scopedBrandName = activeBrand?.name || currentAgent?.brandName || '';
   const toast = useToast();
@@ -198,13 +200,15 @@ export function AdminImportLeads() {
     if (!parsedFile) return [];
     return buildPreparedRows({
       rows: parsedFile.rows,
+      headers: parsedFile.headers,
       mapping,
       defaultCategory,
       defaultSource,
       agents,
       manualOverrides,
+      industryConfig: hasBrandCategory ? config : null,
     });
-  }, [parsedFile, mapping, defaultCategory, defaultSource, agents, manualOverrides]);
+  }, [parsedFile, mapping, defaultCategory, defaultSource, agents, manualOverrides, hasBrandCategory, config]);
 
   const finalPreparedRows = useMemo(() => {
     return applyAssignmentStrategy({
@@ -386,6 +390,7 @@ export function AdminImportLeads() {
               mapping={mapping}
               defaultCategory={defaultCategory}
               defaultSource={defaultSource}
+              industryConfig={hasBrandCategory ? config : null}
               onFileSelect={(file) => void handleFileSelect(file)}
               onResetFile={handleReset}
               onMappingChange={handleMappingChange}

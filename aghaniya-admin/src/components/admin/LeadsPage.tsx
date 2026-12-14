@@ -17,12 +17,15 @@ import {
   DialogTitle,
   Input,
   NativeSelect,
+  Textarea,
 } from '@/components/ui';
 import {
   DataTable,
+  DynamicLeadFields,
   FilterBar,
   FormActions,
   FormField,
+  FormSection,
   PageContainer,
   PageHeader,
   SearchInput,
@@ -34,6 +37,14 @@ import {
 import { useAgent } from '@/hooks/useAgent';
 import { useToast } from '@/hooks/useToast';
 import { useBrand } from '@/hooks/useBrand';
+import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
+import {
+  buildLeadIndustryStoragePayload,
+  getLeadPrimaryOfferingDisplay,
+  getLeadPrimaryValueNumber,
+  LEAD_SOURCE_OPTIONS,
+  validateDynamicLeadFields,
+} from '@/lib/industryConfig';
 import {
   assignLeadsToAgentAsync,
   exportLeadsToCSV,
@@ -53,18 +64,6 @@ type Props = {
   title?: string;
 };
 
-const LOAN_TYPE_TABS = [
-  'All',
-  'Home Loan',
-  'Personal Loan',
-  'Business Loan',
-  'Education Loan',
-  'Car Loan',
-  'Gold Loan',
-  'Loan against Property',
-  'Credit Cards',
-];
-
 export interface AssignableAgentOption extends AgentAssignmentTarget {
   role: string;
   status: string;
@@ -74,6 +73,8 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
   const toast = useToast();
   const { currentAgent, isManager, isSuperAdmin, accessibleModules } = useAgent();
   const { activeBrandId, activeBrand } = useBrand();
+  const { config, hasBrandCategory, categoryLabel, primaryTypeField, primaryValueField } =
+    useBrandIndustryConfig();
   const canImportLeads = !isSuperAdmin && accessibleModules.includes('leads_import');
   const navigate = useNavigate();
   const { search, pathname } = useLocation();
@@ -111,17 +112,20 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
   const [agentsMap, setAgentsMap] = useState<Record<string, { name: string; role: string }>>({});
   const [agentsList, setAgentsList] = useState<AssignableAgentOption[]>([]);
 
-  // Add lead form state
+  // Add lead form state (Common Fields + Category-Based Dynamic Fields)
   const [addForm, setAddForm] = useState({
     name: '',
     email: '',
     phone: '',
-    loanType: 'Personal Loan',
-    amount: '',
+    city: '',
+    state: '',
+    reason: '',
     source: 'Manual Entry',
     category: 'contact' as LeadCategory,
     assignedAgentId: '',
   });
+  const [addSubcategory, setAddSubcategory] = useState('');
+  const [addCustomValues, setAddCustomValues] = useState<Record<string, string | string[]>>({});
   const [addErrors, setAddErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -244,16 +248,46 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
     return displayedLeads.filter((l) => l.category !== 'contact');
   }, [displayedLeads, effectiveCategory, channelFilter]);
 
+  const offeringFilterTabs = useMemo(() => {
+    const items: Array<{ value: string; label: string }> = [];
+    const seen = new Set<string>();
+    if (hasBrandCategory && primaryTypeField?.options) {
+      primaryTypeField.options
+        .filter((o) => o.isActive !== false)
+        .forEach((opt) => {
+          seen.add(opt.value.toLowerCase());
+          seen.add(opt.label.toLowerCase());
+          items.push({ value: opt.value, label: opt.label });
+        });
+    }
+    channelFilteredLeads.forEach((l) => {
+      if (l.category === 'contact') return;
+      const disp = getLeadPrimaryOfferingDisplay(l, config);
+      if (!disp.raw || disp.raw === '-') return;
+      const keyLower = disp.raw.toLowerCase();
+      const labelLower = disp.label.toLowerCase();
+      if (!seen.has(keyLower) && !seen.has(labelLower)) {
+        seen.add(keyLower);
+        seen.add(labelLower);
+        items.push({ value: disp.raw, label: disp.label });
+      }
+    });
+    return items;
+  }, [channelFilteredLeads, config, hasBrandCategory, primaryTypeField]);
+
   const processedLeads = useMemo(() => {
     const filtered = channelFilteredLeads.filter((l) => {
       const status = l.data?.status || 'New';
-      const loanType = l.data?.loanType || '';
+      const offering = getLeadPrimaryOfferingDisplay(l, config);
       const source = l.data?.source || 'Website Leads';
       const updatedBy = l.data?.updatedBy || '';
 
       if (statusFilter !== 'All' && status !== statusFilter) return false;
-      if (loanTypeFilter !== 'All' && loanTypeFilter !== 'Website Leads' && loanType !== loanTypeFilter) {
-        return false;
+      if (loanTypeFilter !== 'All' && loanTypeFilter !== 'Website Leads') {
+        const needle = loanTypeFilter.toLowerCase();
+        if (offering.raw.toLowerCase() !== needle && offering.label.toLowerCase() !== needle) {
+          return false;
+        }
       }
       if (sourceFilter !== 'All' && source !== sourceFilter) return false;
 
@@ -291,12 +325,16 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
         return (tA - tB) * dir;
       }
       if (sortConfig.key === 'amount') {
-        const vA = Number(a.data?.amount || a.data?.loanAmount || 0);
-        const vB = Number(b.data?.amount || b.data?.loanAmount || 0);
+        const vA = getLeadPrimaryValueNumber(a, config) ?? 0;
+        const vB = getLeadPrimaryValueNumber(b, config) ?? 0;
         return (vA - vB) * dir;
       }
       if (sortConfig.key === 'loanType') {
-        return String(a.data?.loanType || '').localeCompare(String(b.data?.loanType || '')) * dir;
+        return (
+          getLeadPrimaryOfferingDisplay(a, config).label.localeCompare(
+            getLeadPrimaryOfferingDisplay(b, config).label
+          ) * dir
+        );
       }
       if (sortConfig.key === 'status') {
         return String(a.data?.status || 'New').localeCompare(String(b.data?.status || 'New')) * dir;
@@ -305,6 +343,7 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
     });
   }, [
     channelFilteredLeads,
+    config,
     statusFilter,
     loanTypeFilter,
     sourceFilter,
@@ -350,6 +389,16 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
     if (!addForm.name.trim()) errs.name = 'Name is required';
     if (!addForm.email.trim()) errs.email = 'Email is required';
     if (!addForm.phone.trim()) errs.phone = 'Phone is required';
+    if (hasBrandCategory && config) {
+      Object.assign(
+        errs,
+        validateDynamicLeadFields({
+          config,
+          subcategory: addSubcategory,
+          values: addCustomValues,
+        })
+      );
+    }
     setAddErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -363,16 +412,27 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
     const actorRole = isManager ? 'manager' : isSuperAdmin ? 'superadmin' : 'admin';
     const actorName = currentAgent?.name || currentUser;
 
+    const dynamicPayload = buildLeadIndustryStoragePayload({
+      config: hasBrandCategory ? config : null,
+      subcategory: addSubcategory,
+      customValues: addCustomValues,
+    });
+    const resolvedCategory =
+      (dynamicPayload.primaryOffering as LeadCategory) ||
+      (config?.categoryId as LeadCategory) ||
+      addForm.category;
+
     try {
       await saveLeadAsync(
-        addForm.category,
+        resolvedCategory,
         {
           fullName: addForm.name.trim(),
           name: addForm.name.trim(),
           email: addForm.email.trim(),
           mobile: addForm.phone.trim(),
-          loanType: addForm.loanType,
-          amount: addForm.amount,
+          city: addForm.city.trim(),
+          state: addForm.state.trim(),
+          reason: addForm.reason.trim(),
           source: addForm.source || 'Manual Entry',
           status: 'New',
           leadOrigin: assignedAgent ? 'assigned' : undefined,
@@ -380,6 +440,7 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
           createdByName: actorName,
           updatedBy: currentUser,
           lastUpdated: now,
+          ...dynamicPayload,
           ...(assignedAgent
             ? {
                 assignedTo: assignedAgent.id,
@@ -416,12 +477,15 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
         name: '',
         email: '',
         phone: '',
-        loanType: 'Personal Loan',
-        amount: '',
+        city: '',
+        state: '',
+        reason: '',
         source: 'Manual Entry',
         category: 'contact',
         assignedAgentId: '',
       });
+      setAddSubcategory('');
+      setAddCustomValues({});
     } catch (err: unknown) {
       toast.error('Failed to save lead', err instanceof Error ? err.message : undefined);
     } finally {
@@ -465,8 +529,8 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
   const leadName = (l: Lead) => String(l.data?.fullName || l.data?.name || 'N/A');
   const leadSource = (l: Lead) => String(l.data?.source || 'Website Leads');
   const leadAmount = (l: Lead) => {
-    const val = l.data?.loanAmount ?? l.data?.amount;
-    if (val) return `₹${Number(val).toLocaleString('en-IN')}`;
+    const val = getLeadPrimaryValueNumber(l, config);
+    if (val !== null) return `₹${val.toLocaleString('en-IN')}`;
     return '-';
   };
 
@@ -488,7 +552,17 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
         ]
       : []),
     ...(statusFilter !== 'All' ? [{ key: 'status', label: 'Status', value: statusFilter, onRemove: () => setStatusFilter('All') }] : []),
-    ...(loanTypeFilter !== 'All' ? [{ key: 'loanType', label: 'Loan Type', value: loanTypeFilter, onRemove: () => setLoanTypeFilter('All') }] : []),
+    ...(loanTypeFilter !== 'All'
+      ? [
+          {
+            key: 'loanType',
+            label: primaryTypeField?.label || 'Category Option',
+            value:
+              offeringFilterTabs.find((t) => t.value === loanTypeFilter)?.label || loanTypeFilter,
+            onRemove: () => setLoanTypeFilter('All'),
+          },
+        ]
+      : []),
     ...(sourceFilter !== 'All' ? [{ key: 'source', label: 'Source', value: sourceFilter, onRemove: () => setSourceFilter('All') }] : []),
     ...(assigneeFilter !== 'All'
       ? [
@@ -550,28 +624,38 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
     },
     {
       id: 'loanType',
-      header: effectiveCategory === 'website_and_contacts' ? 'Loan / Channel' : 'Loan Type',
+      header:
+        effectiveCategory === 'website_and_contacts'
+          ? `${primaryTypeField?.label || 'Offering'} / Channel`
+          : primaryTypeField?.label || 'Category Option',
       sortable: true,
       hideable: true,
-      cell: (lead) =>
-        lead.category === 'contact' ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="info">Contact Inquiry</Badge>
-            {lead.data?.reason && (
-              <span className="text-xs text-muted-foreground capitalize">
-                {String(lead.data.reason).replace(/-/g, ' ')}
-              </span>
-            )}
-          </div>
-        ) : lead.data?.loanType ? (
-          <Badge variant="purple">{lead.data.loanType}</Badge>
+      cell: (lead) => {
+        if (lead.category === 'contact') {
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="info">Contact Inquiry</Badge>
+              {lead.data?.reason && (
+                <span className="text-xs text-muted-foreground capitalize">
+                  {String(lead.data.reason).replace(/-/g, ' ')}
+                </span>
+              )}
+            </div>
+          );
+        }
+        const disp = getLeadPrimaryOfferingDisplay(lead, config);
+        return disp.label && disp.label !== '-' ? (
+          <Badge variant="purple" className="capitalize">
+            {disp.label}
+          </Badge>
         ) : (
           <span className="text-muted-foreground">-</span>
-        ),
+        );
+      },
     },
     {
       id: 'amount',
-      header: 'Amount',
+      header: primaryValueField?.label || 'Value / Budget',
       sortable: true,
       hideable: true,
       cell: (lead) => <span className="font-medium tabular-nums">{leadAmount(lead)}</span>,
@@ -843,34 +927,55 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
           )}
 
           {(effectiveCategory === 'all' ||
-            (effectiveCategory === 'website_and_contacts' && channelFilter !== 'contact')) && (
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {LOAN_TYPE_TABS.map((type) => {
-                const count =
-                  type === 'All'
-                    ? channelFilteredLeads.length
-                    : channelFilteredLeads.filter((l) => l.data?.loanType === type).length;
-                const active = loanTypeFilter === type;
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => {
-                      setLoanTypeFilter(type);
-                      setPage(1);
-                    }}
-                    className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
-                    }`}
-                  >
-                    {type} ({count})
-                  </button>
-                );
-              })}
-            </div>
-          )}
+            effectiveCategory === 'manual' ||
+            (effectiveCategory === 'website_and_contacts' && channelFilter !== 'contact')) &&
+            offeringFilterTabs.length > 0 && (
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoanTypeFilter('All');
+                    setPage(1);
+                  }}
+                  className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                    loanTypeFilter === 'All'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
+                  }`}
+                >
+                  All ({channelFilteredLeads.length})
+                </button>
+                {offeringFilterTabs.map((tab) => {
+                  const needle = tab.value.toLowerCase();
+                  const labelNeedle = tab.label.toLowerCase();
+                  const count = channelFilteredLeads.filter((l) => {
+                    const disp = getLeadPrimaryOfferingDisplay(l, config);
+                    return (
+                      disp.raw.toLowerCase() === needle ||
+                      disp.label.toLowerCase() === labelNeedle
+                    );
+                  }).length;
+                  const active = loanTypeFilter === tab.value;
+                  return (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      onClick={() => {
+                        setLoanTypeFilter(tab.value);
+                        setPage(1);
+                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                        active
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
+                      }`}
+                    >
+                      {tab.label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
         </CardContent>
       </Card>
 
@@ -930,7 +1035,7 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
               </div>
               <div className="flex items-center justify-between text-xs text-muted-foreground border-t border-border pt-2.5">
                 <span>
-                  {lead.data?.loanType || lead.category} • {leadAmount(lead)}
+                  {getLeadPrimaryOfferingDisplay(lead, config).label} • {leadAmount(lead)}
                 </span>
                 <Button size="sm" variant="outline" onClick={() => setSelectedLead(lead)}>
                   View
@@ -1040,58 +1145,96 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
 
       {/* Add Lead Dialog */}
       <Dialog open={showAddDialog} onOpenChange={(open) => !isSavingLead && setShowAddDialog(open)}>
-        <DialogContent className="max-w-lg" preventDismiss={isSavingLead}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" preventDismiss={isSavingLead}>
           <DialogHeader>
             <DialogTitle>Add New Lead</DialogTitle>
-            <DialogDescription>Add a new lead record to the system.</DialogDescription>
+            <DialogDescription>
+              {hasBrandCategory
+                ? `Create a ${categoryLabel} lead record with category-specific fields.`
+                : 'Create a new lead record using standard common fields.'}
+            </DialogDescription>
           </DialogHeader>
-          <form onSubmit={(e) => void handleAddLead(e)} className="space-y-4">
-            <FormField label="Full Name" htmlFor="add-lead-name" required error={addErrors.name}>
-              <Input
-                id="add-lead-name"
-                value={addForm.name}
-                error={Boolean(addErrors.name)}
-                onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
-                placeholder="John Doe"
-              />
-            </FormField>
-            <FormField label="Email" htmlFor="add-lead-email" required error={addErrors.email}>
-              <Input
-                id="add-lead-email"
-                type="email"
-                value={addForm.email}
-                error={Boolean(addErrors.email)}
-                onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
-                placeholder="john@example.com"
-              />
-            </FormField>
-            <FormField label="Phone" htmlFor="add-lead-phone" required error={addErrors.phone}>
-              <Input
-                id="add-lead-phone"
-                value={addForm.phone}
-                error={Boolean(addErrors.phone)}
-                onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })}
-                placeholder="+91 9876543210"
-              />
-            </FormField>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FormField label="Loan Type" htmlFor="add-lead-type">
+          <form onSubmit={(e) => void handleAddLead(e)} className="space-y-5">
+            <FormSection title="Common Information">
+              <FormField label="Full Name" htmlFor="add-lead-name" required error={addErrors.name}>
                 <Input
-                  id="add-lead-type"
-                  value={addForm.loanType}
-                  onChange={(e) => setAddForm({ ...addForm, loanType: e.target.value })}
+                  id="add-lead-name"
+                  value={addForm.name}
+                  error={Boolean(addErrors.name)}
+                  onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
+                  placeholder="John Doe"
                 />
               </FormField>
-              <FormField label="Amount" htmlFor="add-lead-amount">
+              <FormField label="Email" htmlFor="add-lead-email" required error={addErrors.email}>
                 <Input
-                  id="add-lead-amount"
-                  type="number"
-                  value={addForm.amount}
-                  onChange={(e) => setAddForm({ ...addForm, amount: e.target.value })}
-                  placeholder="500000"
+                  id="add-lead-email"
+                  type="email"
+                  value={addForm.email}
+                  error={Boolean(addErrors.email)}
+                  onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
+                  placeholder="john@example.com"
                 />
               </FormField>
-            </div>
+              <FormField label="Phone" htmlFor="add-lead-phone" required error={addErrors.phone}>
+                <Input
+                  id="add-lead-phone"
+                  value={addForm.phone}
+                  error={Boolean(addErrors.phone)}
+                  onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })}
+                  placeholder="+91 9876543210"
+                />
+              </FormField>
+              <FormField label="Source" htmlFor="add-lead-source">
+                <NativeSelect
+                  id="add-lead-source"
+                  value={addForm.source}
+                  onChange={(e) => setAddForm({ ...addForm, source: e.target.value })}
+                >
+                  {LEAD_SOURCE_OPTIONS.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </FormField>
+              <FormField label="City" htmlFor="add-lead-city">
+                <Input
+                  id="add-lead-city"
+                  value={addForm.city}
+                  onChange={(e) => setAddForm({ ...addForm, city: e.target.value })}
+                />
+              </FormField>
+              <FormField label="State" htmlFor="add-lead-state">
+                <Input
+                  id="add-lead-state"
+                  value={addForm.state}
+                  onChange={(e) => setAddForm({ ...addForm, state: e.target.value })}
+                />
+              </FormField>
+              <FormField label="Notes / Requirement Summary" htmlFor="add-lead-reason" className="sm:col-span-2">
+                <Textarea
+                  id="add-lead-reason"
+                  rows={2}
+                  value={addForm.reason}
+                  onChange={(e) => setAddForm({ ...addForm, reason: e.target.value })}
+                  placeholder="Add requirement summary or initial notes..."
+                />
+              </FormField>
+            </FormSection>
+
+            <DynamicLeadFields
+              config={hasBrandCategory ? config : null}
+              subcategory={addSubcategory}
+              onSubcategoryChange={setAddSubcategory}
+              values={addCustomValues}
+              onChange={(key, value) => {
+                setAddCustomValues((prev) => ({ ...prev, [key]: value }));
+                if (addErrors[key]) setAddErrors((prev) => ({ ...prev, [key]: '' }));
+              }}
+              errors={addErrors}
+              idPrefix="admin-dyn"
+            />
+
             <FormField label="Assign to Agent (Optional)" htmlFor="add-lead-agent">
               <NativeSelect
                 id="add-lead-agent"

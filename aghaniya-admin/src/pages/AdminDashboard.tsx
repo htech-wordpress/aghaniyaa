@@ -24,9 +24,11 @@ import {
 import { ADMIN_MODULES } from '@/config/modules';
 import { useAgent } from '@/hooks/useAgent';
 import { useBrand } from '@/hooks/useBrand';
+import { useBrandIndustryConfig } from '@/hooks/useBrandIndustryConfig';
 import { useToast } from '@/hooks/useToast';
 import { DEFAULT_BRAND_SYSTEM_SETTINGS } from '@/lib/brands';
 import { getDatabaseInstance } from '@/lib/firebase';
+import { getLeadPrimaryOfferingDisplay } from '@/lib/industryConfig';
 import { updateLeadAsync } from '@/lib/leads';
 import { computeLeadStats, formatCurrencyINR, normalizeLeadRecord, type RawRTDBLead } from '@/lib/performance';
 import type { Lead, LeadCategory } from '@/lib/storage';
@@ -69,6 +71,7 @@ export function AdminDashboard() {
   const navigate = useNavigate();
   const { currentAgent, isSuperAdmin, accessibleModules } = useAgent();
   const { activeBrand, activeBrandId } = useBrand();
+  const { config, hasBrandCategory, categoryLabel, primaryTypeField } = useBrandIndustryConfig();
   const toast = useToast();
 
   const scopedBrandId = activeBrand?.id || currentAgent?.brandId || (activeBrandId !== 'all' ? activeBrandId : '');
@@ -190,6 +193,55 @@ export function AdminDashboard() {
     });
     return counts;
   }, [brandLeads]);
+
+  const breakdownItems = useMemo(() => {
+    if (hasBrandCategory && config) {
+      const optionRows = (primaryTypeField?.options || [])
+        .filter((o) => o.isActive !== false)
+        .map((opt) => ({
+          key: opt.value,
+          label: opt.label,
+          icon: Briefcase,
+          count: brandLeads.filter((l) => {
+            const disp = getLeadPrimaryOfferingDisplay(l, config);
+            return (
+              disp.raw.toLowerCase() === opt.value.toLowerCase() ||
+              disp.label.toLowerCase() === opt.label.toLowerCase()
+            );
+          }).length,
+        }));
+      return [
+        ...optionRows,
+        {
+          key: 'contact',
+          label: 'Contact Inquiries',
+          icon: Mail,
+          count: brandLeads.filter((l) => l.category === 'contact').length,
+        },
+        {
+          key: 'careers',
+          label: 'Job Applications',
+          icon: Briefcase,
+          count: brandLeads.filter((l) => l.category === 'careers').length,
+        },
+      ];
+    }
+
+    return [
+      {
+        key: 'contact',
+        label: 'Contact Inquiries',
+        icon: Mail,
+        count: categoryCounts.contact || 0,
+      },
+      {
+        key: 'careers',
+        label: 'Job Applications',
+        icon: Briefcase,
+        count: categoryCounts.careers || 0,
+      },
+    ];
+  }, [brandLeads, categoryCounts, config, hasBrandCategory, primaryTypeField]);
 
   const enableAdminLimit =
     activeBrand?.systemSettings?.enableAdminLimit ??
@@ -364,7 +416,11 @@ export function AdminDashboard() {
                         {recentLeads.map((lead) => {
                           const name = lead.data?.fullName || lead.data?.name || 'Unknown User';
                           const status = lead.data?.status || 'New';
-                          const catLabel = categoryMeta[lead.category]?.label || lead.category;
+                          const disp = getLeadPrimaryOfferingDisplay(lead, config);
+                          const catLabel =
+                            disp.label && disp.label !== '-'
+                              ? disp.label
+                              : categoryMeta[lead.category]?.label || lead.category;
                           return (
                             <div
                               key={lead.id}
@@ -483,38 +539,41 @@ export function AdminDashboard() {
                 <Card>
                   <CardHeader>
                     <CardTitle>Category Breakdown</CardTitle>
-                    <CardDescription>Lead distribution by product &amp; channel</CardDescription>
+                    <CardDescription>
+                      {hasBrandCategory
+                        ? `${categoryLabel} options & inquiry distribution`
+                        : 'Lead distribution by channel'}
+                    </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-1.5">
-                    {Object.entries(categoryMeta).map(([key, meta]) => {
-                      const Icon = meta.icon;
-                      const count = categoryCounts[key] || 0;
-                      if (canAccessWebsiteLeads && key !== 'careers') {
+                    {breakdownItems.map((item) => {
+                      const Icon = item.icon;
+                      if (canAccessWebsiteLeads && item.key !== 'careers') {
                         return (
                           <button
-                            key={key}
+                            key={item.key}
                             type="button"
-                            onClick={() => navigate(`/leads/website?category=${key}`)}
+                            onClick={() => navigate(`/leads/website?category=${item.key}`)}
                             className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent"
                           >
                             <span className="flex items-center gap-2.5 min-w-0 text-foreground">
                               <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
-                              <span className="truncate">{meta.label}</span>
+                              <span className="truncate">{item.label}</span>
                             </span>
-                            <span className="font-semibold tabular-nums text-foreground">{count}</span>
+                            <span className="font-semibold tabular-nums text-foreground">{item.count}</span>
                           </button>
                         );
                       }
                       return (
                         <div
-                          key={key}
+                          key={item.key}
                           className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm"
                         >
                           <span className="flex items-center gap-2.5 min-w-0 text-foreground">
                             <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
-                            <span className="truncate">{meta.label}</span>
+                            <span className="truncate">{item.label}</span>
                           </span>
-                          <span className="font-semibold tabular-nums text-foreground">{count}</span>
+                          <span className="font-semibold tabular-nums text-foreground">{item.count}</span>
                         </div>
                       );
                     })}
