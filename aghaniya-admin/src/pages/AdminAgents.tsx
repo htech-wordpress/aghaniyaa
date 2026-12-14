@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import {
+  AccessDeniedState,
   ConfirmationDialog,
   DataTable,
   DateField,
@@ -29,14 +30,18 @@ import {
   Progress,
 } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
+import { useBrand } from '@/hooks/useBrand';
 import { useToast } from '@/hooks/useToast';
+import { getBrandIdPrefix } from '@/lib/brands';
 import { getDatabaseInstance } from '@/lib/firebase';
 import { ref, get, push, set, remove, child, update } from 'firebase/database';
-import { AlertCircle, Briefcase, CheckCircle2, Pencil, Shield, Trash2, UserPlus, Users } from 'lucide-react';
+import { AlertCircle, Briefcase, CheckCircle2, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 
 interface AgentRecord {
   id: string;
   agentId: string;
+  brandId?: string;
+  brandName?: string;
   name: string;
   email: string;
   role: 'admin' | 'manager' | 'agent';
@@ -50,11 +55,26 @@ interface AgentRecord {
 }
 
 export function AdminAgents() {
-  const { isSuperAdmin } = useAgent();
+  const { isSuperAdmin, currentAgent } = useAgent();
+  const { activeBrand } = useBrand();
   const toast = useToast();
 
-  const [agents, setAgents] = useState<AgentRecord[]>([]);
-  const [adminUsers, setAdminUsers] = useState<{ id: string; adminId: string; name: string; email: string }[]>([]);
+  const [allAgents, setAllAgents] = useState<AgentRecord[]>([]);
+  const [adminUsers, setAdminUsers] = useState<
+    { id: string; adminId: string; brandId?: string; name: string; email: string }[]
+  >([]);
+  const scopedBrandId = activeBrand?.id || currentAgent?.brandId || '';
+  const scopedBrandName = activeBrand?.name || currentAgent?.brandName || '';
+
+  const agents = useMemo(() => {
+    if (!scopedBrandId) return [];
+    return allAgents.filter((a) => a.brandId === scopedBrandId);
+  }, [allAgents, scopedBrandId]);
+
+  const brandAdminUsers = useMemo(() => {
+    if (!scopedBrandId) return [];
+    return adminUsers.filter((au) => au.brandId === scopedBrandId);
+  }, [adminUsers, scopedBrandId]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -93,7 +113,7 @@ export function AdminAgents() {
         agentsList.push({ id: childSnap.key!, ...(childSnap.val() as Omit<AgentRecord, 'id'>) });
       });
       agentsList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setAgents(agentsList);
+      setAllAgents(agentsList);
     } catch (error) {
       console.error('Error loading agents:', error);
       toast.error('Failed to load agents');
@@ -108,13 +128,20 @@ export function AdminAgents() {
 
     try {
       const snapshot = await get(ref(db, 'adminUsers'));
-      const list: { id: string; adminId: string; name: string; email: string }[] = [];
+      const list: { id: string; adminId: string; brandId?: string; name: string; email: string }[] = [];
       snapshot.forEach((childSnap) => {
-        const data = childSnap.val() as { status?: string; adminId?: string; name?: string; email?: string };
+        const data = childSnap.val() as {
+          status?: string;
+          adminId?: string;
+          brandId?: string;
+          name?: string;
+          email?: string;
+        };
         if (data.status === 'active') {
           list.push({
             id: childSnap.key!,
             adminId: data.adminId || '',
+            brandId: data.brandId,
             name: data.name || '',
             email: data.email || '',
           });
@@ -130,33 +157,69 @@ export function AdminAgents() {
     const db = getDatabaseInstance();
     if (!db) return;
     try {
+      if (scopedBrandId) {
+        const brandSnap = await get(child(ref(db), `brands/${scopedBrandId}/systemSettings`));
+        if (brandSnap.exists()) {
+          const data = brandSnap.val() as { maxAgents?: number; enableAgentLimit?: boolean };
+          setMaxAgents(data.maxAgents ?? 100);
+          setAgentLimitEnabled(data.enableAgentLimit !== false);
+          return;
+        }
+      }
       const systemSnap = await get(child(ref(db), 'settings/system'));
       if (systemSnap.exists()) {
         const data = systemSnap.val() as { maxAgents?: number; enableAgentLimit?: boolean };
-        setMaxAgents(data.maxAgents || 100);
+        setMaxAgents(data.maxAgents ?? 100);
         setAgentLimitEnabled(data.enableAgentLimit !== false);
       }
     } catch (error) {
       console.error('Error loading system settings:', error);
     }
-  }, []);
+  }, [scopedBrandId]);
 
-  const generateNextAgentId = useCallback(async (employmentType: 'aghaniya' | 'contract' | 'others') => {
-    const db = getDatabaseInstance();
-    if (!db) return;
-    try {
-      const counterSnap = await get(child(ref(db), 'settings/employeeCounter'));
-      let nextNumber = 1;
-      if (counterSnap.exists()) {
-        nextNumber = ((counterSnap.val() as { lastNumber?: number }).lastNumber || 0) + 1;
+  const generateNextAgentId = useCallback(
+    async (employmentType: 'aghaniya' | 'contract' | 'others') => {
+      if (!scopedBrandId) return;
+      const db = getDatabaseInstance();
+      if (!db) return;
+
+      try {
+        const brandAgents = allAgents.filter((a) => a.brandId === scopedBrandId);
+        const existingIdSet = new Set(brandAgents.map((a) => a.agentId));
+        const maxExisting = brandAgents.reduce((max, a) => {
+          const match = a.agentId.match(/(\d+)$/);
+          const num = match ? parseInt(match[1], 10) : 0;
+          return Number.isNaN(num) ? max : Math.max(max, num);
+        }, 0);
+
+        const counterRef = child(ref(db), `brands/${scopedBrandId}/counters/agentCounter`);
+        const counterSnap = await get(counterRef);
+        let nextNumber = counterSnap.exists()
+          ? Math.max(((counterSnap.val() as { lastNumber?: number }).lastNumber || 0) + 1, maxExisting + 1)
+          : maxExisting + 1;
+
+        const brandPrefix = getBrandIdPrefix(
+          activeBrand || (scopedBrandName ? { name: scopedBrandName, code: scopedBrandName } : null)
+        );
+        const prefix =
+          employmentType === 'contract'
+            ? `${brandPrefix}-CT-`
+            : employmentType === 'others'
+              ? `${brandPrefix}-OT-`
+              : `${brandPrefix}-`;
+        let candidate = `${prefix}${String(nextNumber).padStart(3, '0')}`;
+        while (existingIdSet.has(candidate)) {
+          nextNumber++;
+          candidate = `${prefix}${String(nextNumber).padStart(3, '0')}`;
+        }
+
+        setFormData((prev) => ({ ...prev, agentId: candidate }));
+      } catch (error) {
+        console.error('Error generating agent ID:', error);
       }
-      const prefix = employmentType === 'contract' ? 'AG0CT' : employmentType === 'others' ? 'AG0OT' : 'AG0';
-      const paddedNumber = String(nextNumber).padStart(3, '0');
-      setFormData((prev) => ({ ...prev, agentId: `${prefix}${paddedNumber}` }));
-    } catch (error) {
-      console.error('Error generating agent ID:', error);
-    }
-  }, []);
+    },
+    [activeBrand, allAgents, scopedBrandId, scopedBrandName]
+  );
 
   useEffect(() => {
     void loadAgents();
@@ -210,10 +273,15 @@ export function AdminAgents() {
     const db = getDatabaseInstance();
     if (!db) return;
 
+    const effectiveBrandId = editingAgent?.brandId || scopedBrandId;
+    const effectiveBrandName = editingAgent?.brandName || scopedBrandName;
+
     setSaving(true);
     try {
       const agentData = {
         ...formData,
+        brandId: effectiveBrandId,
+        brandName: effectiveBrandName,
         managerId: formData.managerId || null,
         createdAt: editingAgent?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -226,12 +294,14 @@ export function AdminAgents() {
         const newAgentRef = push(ref(db, 'agents'));
         await set(newAgentRef, { ...agentData, createdAt: new Date().toISOString() });
 
-        const counterRef = child(ref(db), 'settings/employeeCounter');
+        const counterRef = child(ref(db), `brands/${effectiveBrandId}/counters/agentCounter`);
         const counterSnap = await get(counterRef);
         const currentNumber = counterSnap.exists()
           ? (counterSnap.val() as { lastNumber?: number }).lastNumber || 0
           : 0;
-        await update(counterRef, { lastNumber: currentNumber + 1 });
+        const match = formData.agentId.match(/(\d+)$/);
+        const assignedNum = match ? parseInt(match[1], 10) : currentNumber + 1;
+        await update(counterRef, { lastNumber: Math.max(currentNumber + 1, assignedNum) });
         toast.success('Agent added');
       }
 
@@ -288,23 +358,36 @@ export function AdminAgents() {
       if (!managerId) return 'N/A';
       const fromAgents = agents.find((a) => a.id === managerId);
       if (fromAgents) return `${fromAgents.name} (${fromAgents.agentId})`;
-      const fromAdmins = adminUsers.find((a) => a.id === managerId);
+      const fromAdmins = brandAdminUsers.find((a) => a.id === managerId);
       if (fromAdmins) return `${fromAdmins.name} (${fromAdmins.adminId})`;
       return 'Not Assigned';
     },
-    [agents, adminUsers]
+    [agents, brandAdminUsers]
   );
 
   const potentialManagers = useMemo(
     () =>
       [
         ...agents.map((a) => ({ id: a.id, name: a.name, identifier: a.agentId, type: 'Agent' })),
-        ...adminUsers.map((au) => ({ id: au.id, name: au.name, identifier: au.adminId, type: 'Admin' })),
+        ...brandAdminUsers.map((au) => ({ id: au.id, name: au.name, identifier: au.adminId, type: 'Admin' })),
       ].filter((m) => m.id !== editingAgent?.id),
-    [agents, adminUsers, editingAgent?.id]
+    [agents, brandAdminUsers, editingAgent?.id]
   );
 
   const limitReached = agentLimitEnabled && agents.length >= maxAgents;
+
+  if (!scopedBrandId) {
+    return (
+      <AdminLayout>
+        <PageContainer>
+          <AccessDeniedState
+            title="Brand Assignment Required"
+            description="Agent Management is strictly brand-specific. Ask your System SuperAdmin to assign your Admin User account to a brand."
+          />
+        </PageContainer>
+      </AdminLayout>
+    );
+  }
 
   const columns: ColumnDef<AgentRecord>[] = [
     {
@@ -386,7 +469,7 @@ export function AdminAgents() {
       <PageContainer>
         <PageHeader
           title="Agent Management"
-          subtitle="Manage DSA agents, employment categories, and reporting managers."
+          subtitle={`Manage DSA agents, employment categories, and reporting managers for ${scopedBrandName || 'your brand'}.`}
           breadcrumbs={[{ label: 'Organization' }, { label: 'Agents' }]}
           primaryAction={
             <Button
@@ -442,18 +525,18 @@ export function AdminAgents() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <MetricCard title="Total Agents" value={agents.length} loading={loading} tone="primary" icon={<Users className="h-4 w-4" />} />
           <MetricCard
-            title="Admins"
-            value={agents.filter((a) => a.role === 'admin').length}
-            loading={loading}
-            tone="danger"
-            icon={<Shield className="h-4 w-4" />}
-          />
-          <MetricCard
             title="Managers"
             value={agents.filter((a) => a.role === 'manager').length}
             loading={loading}
             tone="info"
             icon={<Briefcase className="h-4 w-4" />}
+          />
+          <MetricCard
+            title="Field Agents"
+            value={agents.filter((a) => a.role === 'agent').length}
+            loading={loading}
+            tone="warning"
+            icon={<Users className="h-4 w-4" />}
           />
           <MetricCard
             title="Active"
@@ -516,7 +599,9 @@ export function AdminAgents() {
             <DialogHeader>
               <DialogTitle>{editingAgent ? 'Edit Agent' : 'Add New Agent'}</DialogTitle>
               <DialogDescription>
-                {editingAgent ? 'Update agent details and reporting manager.' : 'Create a new DSA agent profile.'}
+                {editingAgent
+                  ? `Update agent details and reporting manager for ${scopedBrandName || 'this brand'}.`
+                  : `Create a new agent or manager profile under ${scopedBrandName || 'this brand'}.`}
               </DialogDescription>
             </DialogHeader>
 
@@ -527,9 +612,9 @@ export function AdminAgents() {
                   htmlFor="agent-id"
                   required
                   error={formErrors.agentId}
-                  description="Auto-generated based on employment type"
+                  description={`Auto-generated per brand & employment type (${getBrandIdPrefix(activeBrand || (scopedBrandName ? { name: scopedBrandName, code: scopedBrandName } : null))}-001...)`}
                 >
-                  <Input id="agent-id" value={formData.agentId} readOnly className="bg-muted" />
+                  <Input id="agent-id" value={formData.agentId} readOnly className="bg-muted font-mono" />
                 </FormField>
                 <FormField label="Full Name" htmlFor="agent-name" required error={formErrors.name}>
                   <Input
@@ -554,13 +639,14 @@ export function AdminAgents() {
                   label="Employment Type"
                   htmlFor="agent-emp-type"
                   required
-                  description={
-                    formData.employmentType === 'aghaniya'
-                      ? 'ID format: AG0XXX'
-                      : formData.employmentType === 'contract'
-                        ? 'ID format: AG0CTXXX'
-                        : 'ID format: AG0OTXXX'
-                  }
+                  description={(() => {
+                    const prefix = getBrandIdPrefix(
+                      activeBrand || (scopedBrandName ? { name: scopedBrandName, code: scopedBrandName } : null)
+                    );
+                    if (formData.employmentType === 'contract') return `ID format: ${prefix}-CT-XXX`;
+                    if (formData.employmentType === 'others') return `ID format: ${prefix}-OT-XXX`;
+                    return `ID format: ${prefix}-XXX`;
+                  })()}
                 >
                   <NativeSelect
                     id="agent-emp-type"
@@ -573,7 +659,9 @@ export function AdminAgents() {
                       })
                     }
                   >
-                    <option value="aghaniya">Aghaniya</option>
+                    <option value="aghaniya">
+                      {scopedBrandName ? `${scopedBrandName} (Full-Time)` : 'Full-Time / Permanent'}
+                    </option>
                     <option value="contract">Contract</option>
                     <option value="others">Others</option>
                   </NativeSelect>

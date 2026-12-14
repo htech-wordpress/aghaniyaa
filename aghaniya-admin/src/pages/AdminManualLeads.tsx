@@ -5,7 +5,7 @@ import { AdminLayout } from '@/components/admin/AdminLayout';
 export function AdminManualLeads() {
   return (
     <AdminLayout>
-      <LeadsPage category="manual" title="Manual Leads" />
+      <LeadsPage category="manual" title="Leads" />
     </AdminLayout>
   );
 }

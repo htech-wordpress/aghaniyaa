@@ -6,6 +6,8 @@ export interface AgentProfile {
   name: string;
   email: string;
   role: 'admin' | 'manager' | 'agent';
+  brandId?: string;
+  brandName?: string;
   managerId?: string;
   phone?: string;
   department?: string;

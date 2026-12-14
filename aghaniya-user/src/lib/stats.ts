@@ -1,5 +1,4 @@
-import { getDatabaseInstance } from './firebase';
-import { ref, onValue } from 'firebase/database';
+import { fetchWebhookData } from './webhooks';
 
 export interface Address {
     id: string;
@@ -90,19 +89,25 @@ export const defaultStats: CompanyStats = {
 };
 
 export function subscribeToStats(callback: (stats: CompanyStats) => void) {
-    const db = getDatabaseInstance();
-    if (!db) return () => { };
+    let active = true;
 
-    const statsRef = ref(db, 'settings/companyStats');
+    callback(defaultStats);
 
-    return onValue(statsRef, (snapshot) => {
-        if (snapshot.exists()) {
-            callback(snapshot.val());
-        } else {
-            callback(defaultStats);
-        }
-    }, (error) => {
-        console.error('Error fetching stats:', error);
-        callback(defaultStats);
+    void fetchWebhookData<Partial<CompanyStats>>('site_statistics', defaultStats).then((remote) => {
+        if (!active || !remote) return;
+        callback({
+            ...defaultStats,
+            ...remote,
+            addresses: Array.isArray(remote.addresses) && remote.addresses.length > 0
+                ? remote.addresses
+                : defaultStats.addresses,
+            loanProducts: Array.isArray(remote.loanProducts) && remote.loanProducts.length > 0
+                ? remote.loanProducts
+                : defaultStats.loanProducts,
+        });
     });
+
+    return () => {
+        active = false;
+    };
 }

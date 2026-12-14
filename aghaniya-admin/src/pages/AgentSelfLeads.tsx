@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import { LeadDetailsDialog } from '@/components/admin/LeadDetailsDialog';
 import {
@@ -14,6 +15,7 @@ import {
   type ColumnDef,
 } from '@/components/shared';
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -30,8 +32,9 @@ import {
 import { useAgent } from '@/hooks/useAgent';
 import { useToast } from '@/hooks/useToast';
 import { getDatabaseInstance } from '@/lib/firebase';
+import { getLeadOriginMeta } from '@/lib/leads';
 import type { Lead, LeadCategory, LeadData } from '@/lib/storage';
-import { ref, query, orderByChild, equalTo, get, push, update, child } from 'firebase/database';
+import { ref, get, push, update, child } from 'firebase/database';
 import { Ban, CheckCircle2, Clock, Download, Eye, Layers, Plus, Sparkles, Upload, XCircle } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -45,7 +48,10 @@ interface LegacyLeadRaw extends LeadData {
 
 export function AgentSelfLeads() {
   const { currentAgent, loading: agentLoading } = useAgent();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
+  const qLeadId = searchParams.get('leadId');
+  const qTab = searchParams.get('tab');
 
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,6 +59,7 @@ export function AgentSelfLeads() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [rejectTarget, setRejectTarget] = useState<Lead | null>(null);
+  const [originFilter, setOriginFilter] = useState<'all' | 'self' | 'assigned'>('all');
 
   const [formData, setFormData] = useState({
     name: '',
@@ -78,18 +85,34 @@ export function AgentSelfLeads() {
     }
 
     try {
-      const leadsRef = ref(db, 'leads');
-      const q = query(leadsRef, orderByChild('assignedTo'), equalTo(currentAgent.id));
-      const snapshot = await get(q);
+      const snapshot = await get(ref(db, 'leads'));
       const leadsList: Lead[] = [];
 
       snapshot.forEach((childSnap) => {
-        const d = childSnap.val() as LegacyLeadRaw;
+        const d = childSnap.val() as LegacyLeadRaw & {
+          brandId?: string;
+          assignedTo?: string;
+          assignedToAgentId?: string;
+        };
+        const leadBrand = d.brandId || d.data?.brandId;
+        if (currentAgent.brandId && leadBrand && leadBrand !== currentAgent.brandId) {
+          return;
+        }
+        const isMine =
+          d.assignedTo === currentAgent.id ||
+          d.data?.assignedTo === currentAgent.id ||
+          (Boolean(currentAgent.agentId) &&
+            (d.assignedToAgentId === currentAgent.agentId ||
+              d.data?.assignedToAgentId === currentAgent.agentId));
+        if (!isMine) return;
+
         if (d.data) {
           leadsList.push({
             id: childSnap.key!,
             category: (d.category as LeadCategory) || 'contact',
             timestamp: d.timestamp || d.createdAt || new Date().toISOString(),
+            assignedTo: d.assignedTo || d.data.assignedTo,
+            assignedToAgentId: d.assignedToAgentId || d.data.assignedToAgentId,
             data: d.data,
           });
         } else {
@@ -98,6 +121,8 @@ export function AgentSelfLeads() {
             id: childSnap.key!,
             category,
             timestamp: d.createdAt || d.timestamp || new Date().toISOString(),
+            assignedTo: d.assignedTo,
+            assignedToAgentId: d.assignedToAgentId,
             data: {
               ...d,
               fullName: d.name,
@@ -130,6 +155,15 @@ export function AgentSelfLeads() {
     }
   }, [currentAgent, agentLoading, loadLeads]);
 
+  useEffect(() => {
+    if (qLeadId && qLeadId !== selectedLead?.id && leads.length > 0) {
+      const target = leads.find((l) => l.id === qLeadId);
+      if (target) {
+        setSelectedLead(target);
+      }
+    }
+  }, [leads, qLeadId, selectedLead?.id]);
+
   const saveLead = async (data: typeof formData) => {
     const db = getDatabaseInstance();
     if (!db || !currentAgent) return;
@@ -148,6 +182,14 @@ export function AgentSelfLeads() {
       reason: data.notes,
       status: data.status,
       source: 'Manual Entry',
+      leadOrigin: 'self',
+      createdByRole: 'agent',
+      createdById: currentAgent.id,
+      createdByName: currentAgent.name,
+      assignedTo: currentAgent.id,
+      assignedToAgentId: currentAgent.agentId,
+      assignedToName: currentAgent.name,
+      assignedToEmail: currentAgent.email,
       documents: [],
       pipeline: [{ status: data.status, date: timestamp, comment: 'Lead created by agent', updatedBy: currentAgent.email }],
     };
@@ -158,6 +200,9 @@ export function AgentSelfLeads() {
       createdAt: timestamp,
       assignedTo: currentAgent.id,
       assignedToAgentId: currentAgent.agentId,
+      ...(currentAgent.brandId
+        ? { brandId: currentAgent.brandId, brandName: currentAgent.brandName || '' }
+        : {}),
       data: leadData,
     });
   };
@@ -373,6 +418,25 @@ export function AgentSelfLeads() {
       },
     },
     {
+      id: 'origin',
+      header: 'Lead Origin',
+      sortable: true,
+      accessor: (l) => getLeadOriginMeta(l, currentAgent ?? undefined).label,
+      cell: (lead) => {
+        const origin = getLeadOriginMeta(lead, currentAgent ?? undefined);
+        return (
+          <div className="space-y-0.5">
+            <Badge variant={origin.badgeVariant}>{origin.label}</Badge>
+            {origin.detail && origin.kind !== 'self' && (
+              <p className="text-[11px] text-muted-foreground truncate max-w-[150px]">
+                by {origin.detail}
+              </p>
+            )}
+          </div>
+        );
+      },
+    },
+    {
       id: 'status',
       header: 'Status',
       sortable: true,
@@ -402,6 +466,25 @@ export function AgentSelfLeads() {
     },
   ];
 
+  const originCounts = useMemo(() => {
+    let self = 0;
+    let assigned = 0;
+    leads.forEach((lead) => {
+      const origin = getLeadOriginMeta(lead, currentAgent ?? undefined);
+      if (origin.kind === 'self') self++;
+      else assigned++;
+    });
+    return { all: leads.length, self, assigned };
+  }, [currentAgent, leads]);
+
+  const filteredLeads = useMemo(() => {
+    if (originFilter === 'all') return leads;
+    return leads.filter((lead) => {
+      const origin = getLeadOriginMeta(lead, currentAgent ?? undefined);
+      return originFilter === 'self' ? origin.kind === 'self' : origin.kind !== 'self';
+    });
+  }, [currentAgent, leads, originFilter]);
+
   if (!agentLoading && !currentAgent) {
     return (
       <AdminLayout>
@@ -419,9 +502,9 @@ export function AgentSelfLeads() {
     <AdminLayout>
       <PageContainer>
         <PageHeader
-          title="Self Leads"
+          title="Leads"
           subtitle="Manage leads assigned to you and track status updates."
-          breadcrumbs={[{ label: 'Leads' }, { label: 'Self Leads' }]}
+          breadcrumbs={[{ label: 'Workspace' }, { label: 'Leads' }]}
           secondaryActions={
             <>
               <div className="relative">
@@ -483,51 +566,87 @@ export function AgentSelfLeads() {
           />
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={originFilter === 'all' ? 'default' : 'outline'}
+            onClick={() => setOriginFilter('all')}
+          >
+            All ({originCounts.all})
+          </Button>
+          <Button
+            size="sm"
+            variant={originFilter === 'self' ? 'default' : 'outline'}
+            onClick={() => setOriginFilter('self')}
+          >
+            Self-Sourced ({originCounts.self})
+          </Button>
+          <Button
+            size="sm"
+            variant={originFilter === 'assigned' ? 'default' : 'outline'}
+            onClick={() => setOriginFilter('assigned')}
+          >
+            Admin / Manager ({originCounts.assigned})
+          </Button>
+        </div>
+
         <DataTable
-          data={leads}
+          data={filteredLeads}
           columns={columns}
           getRowId={(l) => l.id}
           loading={loading || agentLoading}
-          emptyTitle="No assigned leads"
-          emptyDescription="Add a lead manually or import an Excel sheet to get started."
+          emptyTitle={originFilter === 'all' ? 'No assigned leads' : 'No matching leads'}
+          emptyDescription={
+            originFilter === 'self'
+              ? 'Leads created by you will appear with the Self-Sourced tag.'
+              : originFilter === 'assigned'
+                ? 'Leads assigned to you by an Admin or Manager will appear here.'
+                : 'Add a lead manually or import an Excel sheet to get started.'
+          }
           emptyAction={
             <Button size="sm" onClick={() => setIsDialogOpen(true)}>
               <Plus className="h-4 w-4" />
               Add Lead
             </Button>
           }
-          mobileCardRenderer={(lead) => (
-            <Card>
-              <CardContent className="p-4 space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-sm">{lead.data.fullName || lead.data.name}</p>
-                    <p className="text-xs text-muted-foreground">{lead.data.email || lead.data.mobile}</p>
+          mobileCardRenderer={(lead) => {
+            const origin = getLeadOriginMeta(lead, currentAgent ?? undefined);
+            return (
+              <Card>
+                <CardContent className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-sm">{lead.data.fullName || lead.data.name}</p>
+                      <p className="text-xs text-muted-foreground">{lead.data.email || lead.data.mobile}</p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <StatusBadge status={lead.data.status || 'New'} />
+                      <Badge variant={origin.badgeVariant}>{origin.label}</Badge>
+                    </div>
                   </div>
-                  <StatusBadge status={lead.data.status || 'New'} />
-                </div>
-                <div className="flex items-center justify-between border-t border-border pt-2.5">
-                  <span className="text-xs text-muted-foreground capitalize">
-                    {(lead.data.loanType || '').replace(/-/g, ' ')}
-                  </span>
-                  <div className="flex gap-1.5">
-                    <Button size="sm" variant="outline" onClick={() => setSelectedLead(lead)}>
-                      Details
-                    </Button>
-                    <IconButton
-                      aria-label="Reject lead"
-                      size="sm"
-                      variant="outline"
-                      className="text-destructive"
-                      onClick={() => setRejectTarget(lead)}
-                    >
-                      <Ban className="h-3.5 w-3.5" />
-                    </IconButton>
+                  <div className="flex items-center justify-between border-t border-border pt-2.5">
+                    <span className="text-xs text-muted-foreground capitalize">
+                      {(lead.data.loanType || '').replace(/-/g, ' ')}
+                    </span>
+                    <div className="flex gap-1.5">
+                      <Button size="sm" variant="outline" onClick={() => setSelectedLead(lead)}>
+                        Details
+                      </Button>
+                      <IconButton
+                        aria-label="Reject lead"
+                        size="sm"
+                        variant="outline"
+                        className="text-destructive"
+                        onClick={() => setRejectTarget(lead)}
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                      </IconButton>
+                    </div>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
+                </CardContent>
+              </Card>
+            );
+          }}
         />
 
         {/* Add Lead Dialog */}
@@ -653,7 +772,23 @@ export function AgentSelfLeads() {
         {selectedLead && (
           <LeadDetailsDialog
             lead={selectedLead}
-            onClose={() => setSelectedLead(null)}
+            defaultTab={
+              qTab === 'comments' ||
+              qTab === 'pipeline' ||
+              qTab === 'documents' ||
+              qTab === 'edit'
+                ? qTab
+                : 'update'
+            }
+            onClose={() => {
+              setSelectedLead(null);
+              if (qLeadId || qTab) {
+                const next = new URLSearchParams(searchParams);
+                next.delete('leadId');
+                next.delete('tab');
+                setSearchParams(next, { replace: true });
+              }
+            }}
             onUpdate={handleComplexUpdate}
             hideDetailsTab={true}
           />

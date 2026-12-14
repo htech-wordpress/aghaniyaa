@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, Lock, Moon, Sun } from 'lucide-react';
+import { AlertCircle, Moon, Sun } from 'lucide-react';
+import { BrandLogo } from '@/components/shared';
 import {
   Button,
   Card,
@@ -30,7 +31,7 @@ export function AdminLogin() {
       if (user && user.email) {
         const superUser = await isSuperUser(user);
         if (superUser) {
-          navigate('/superadmin');
+          navigate('/dashboard');
           return;
         }
 
@@ -108,16 +109,13 @@ export function AdminLogin() {
 
       <Card className="w-full max-w-md shadow-sm">
         <CardHeader className="text-center space-y-3 pb-4">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            {companySettings.companyLogo ? (
-              <img
-                src={companySettings.companyLogo}
-                alt={companySettings.companyName || 'Logo'}
-                className="h-8 w-8 object-contain"
-              />
-            ) : (
-              <Lock className="h-6 w-6" aria-hidden="true" />
-            )}
+          <div className="mx-auto flex items-center justify-center">
+            <BrandLogo
+              src={companySettings.companyLogo}
+              fallbackSrc="/Brand_Logo.png"
+              name={companySettings.companyName || 'Aghaniya'}
+              size="lg"
+            />
           </div>
           <div className="space-y-1">
             <CardTitle className="text-xl font-semibold">

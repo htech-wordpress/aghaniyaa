@@ -411,12 +411,16 @@ export function applyAssignmentStrategy(params: {
 export async function executeBatchImportWithAssignment(params: {
   rows: PreparedImportRow[];
   agents: AgentOption[];
+  brandContext?: { brandId: string; brandName: string };
+  assigner?: { role?: 'admin' | 'manager' | 'superadmin'; name?: string; email?: string };
   skipInvalid?: boolean;
   onProgress?: (processed: number, total: number) => void;
 }): Promise<BatchImportResult> {
-  const { rows, agents, skipInvalid = true, onProgress } = params;
+  const { rows, agents, brandContext, assigner, skipInvalid = true, onProgress } = params;
   const auth = getAuth();
-  const actor = auth.currentUser?.email || 'Import Tool';
+  const actor = assigner?.email || auth.currentUser?.email || 'Import Tool';
+  const assignerRole = assigner?.role || 'admin';
+  const assignerName = assigner?.name || actor;
   const agentMap = new Map(agents.map((a) => [a.id, a]));
 
   const targetRows = skipInvalid ? rows.filter((r) => r.isValid) : rows;
@@ -440,6 +444,9 @@ export async function executeBatchImportWithAssignment(params: {
       ...row.data,
       status: 'New',
       importedAt: now,
+      leadOrigin: agent ? 'assigned' : 'import',
+      createdByRole: assignerRole,
+      createdByName: assignerName,
       updatedBy: actor,
       lastUpdated: now,
       ...(agent
@@ -450,6 +457,8 @@ export async function executeBatchImportWithAssignment(params: {
             assignedToEmail: agent.email,
             assignedAt: now,
             assignedBy: actor,
+            assignedByRole: assignerRole,
+            assignedByName: assignerName,
           }
         : {}),
       pipeline: [
@@ -466,7 +475,12 @@ export async function executeBatchImportWithAssignment(params: {
       await saveLeadAsync(
         row.category,
         leadData,
-        agent ? { assignedTo: agent.id, assignedToAgentId: agent.agentId } : undefined
+        agent || brandContext
+          ? {
+              ...(agent ? { assignedTo: agent.id, assignedToAgentId: agent.agentId } : {}),
+              ...(brandContext ? { brandId: brandContext.brandId, brandName: brandContext.brandName } : {}),
+            }
+          : undefined
       );
       importedCount++;
       if (agent) {

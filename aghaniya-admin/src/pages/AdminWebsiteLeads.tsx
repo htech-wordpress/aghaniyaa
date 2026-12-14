@@ -1,11 +1,10 @@
-
 import { LeadsPage } from '@/components/admin/LeadsPage';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 
 export function AdminWebsiteLeads() {
   return (
     <AdminLayout>
-      <LeadsPage category="all" title="Website Leads" />
+      <LeadsPage category="website_and_contacts" title="Website Leads & Inquiries" />
     </AdminLayout>
   );
 }

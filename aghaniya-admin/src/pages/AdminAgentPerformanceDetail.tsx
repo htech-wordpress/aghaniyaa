@@ -13,6 +13,7 @@ import {
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import { LeadDetailsDialog } from '@/components/admin/LeadDetailsDialog';
 import {
+  AccessDeniedState,
   DataTable,
   EmptyState,
   ErrorState,
@@ -44,9 +45,11 @@ import {
   TabsList,
   TabsTrigger,
 } from '@/components/ui';
+import { useAgent } from '@/hooks/useAgent';
+import { useBrand } from '@/hooks/useBrand';
 import { useToast } from '@/hooks/useToast';
 import { getDatabaseInstance } from '@/lib/firebase';
-import { exportLeadsToCSV, updateLeadAsync } from '@/lib/leads';
+import { exportLeadsToCSV, getLeadOriginMeta, updateLeadAsync } from '@/lib/leads';
 import {
   buildCategoryBreakdown,
   computeLeadStats,
@@ -99,7 +102,12 @@ interface WorkActivityItem {
 export function AdminAgentPerformanceDetail() {
   const { agentId } = useParams<{ agentId: string }>();
   const navigate = useNavigate();
+  const { currentAgent } = useAgent();
+  const { activeBrand } = useBrand();
   const toast = useToast();
+
+  const scopedBrandId = activeBrand?.id || currentAgent?.brandId || '';
+  const scopedBrandName = activeBrand?.name || currentAgent?.brandName || '';
 
   const [agent, setAgent] = useState<AgentPerformanceRecord | null>(null);
   const [assignedLeads, setAssignedLeads] = useState<Lead[]>([]);
@@ -114,6 +122,11 @@ export function AdminAgentPerformanceDetail() {
   const [categoryFilter, setCategoryFilter] = useState('All');
 
   const loadAgentDetail = useCallback(async () => {
+    if (!scopedBrandId) {
+      setLoading(false);
+      return;
+    }
+
     if (!agentId) {
       setNotFound(true);
       setLoading(false);
@@ -145,6 +158,11 @@ export function AdminAgentPerformanceDetail() {
       }
 
       const rawAgent = agentSnap.val() as Omit<AgentPerformanceRecord, 'id'>;
+      if (rawAgent.brandId !== scopedBrandId) {
+        setNotFound(true);
+        setLoading(false);
+        return;
+      }
       const nameMap = new Map<string, string>();
 
       agentsSnap.forEach((c) => {
@@ -170,6 +188,10 @@ export function AdminAgentPerformanceDetail() {
       leadsSnap.forEach((childSnap) => {
         const raw = childSnap.val() as RawRTDBLead;
         const normalized = normalizeLeadRecord(childSnap.key!, raw);
+        const leadBrandId = normalized.brandId || normalized.data?.brandId;
+        if (leadBrandId && leadBrandId !== scopedBrandId) {
+          return;
+        }
         const isAssigned =
           normalized.assignedTo === resolvedAgent.id ||
           (resolvedAgent.agentId && normalized.assignedToAgentId === resolvedAgent.agentId);
@@ -198,7 +220,7 @@ export function AdminAgentPerformanceDetail() {
     } finally {
       setLoading(false);
     }
-  }, [agentId]);
+  }, [agentId, scopedBrandId]);
 
   useEffect(() => {
     void loadAgentDetail();
@@ -306,12 +328,23 @@ export function AdminAgentPerformanceDetail() {
       header: 'Customer',
       sortable: true,
       accessor: (l) => String(l.data?.fullName || l.data?.name || ''),
-      cell: (lead) => (
-        <div>
-          <p className="font-medium text-foreground">{lead.data?.fullName || lead.data?.name || 'N/A'}</p>
-          <p className="text-xs text-muted-foreground">{lead.data?.source || 'Manual Entry'}</p>
-        </div>
-      ),
+      cell: (lead) => {
+        const origin = getLeadOriginMeta(
+          lead,
+          agent ? { id: agent.id, agentId: agent.agentId, email: agent.email } : undefined
+        );
+        return (
+          <div className="space-y-1">
+            <p className="font-medium text-foreground">{lead.data?.fullName || lead.data?.name || 'N/A'}</p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">{lead.data?.source || 'Manual Entry'}</span>
+              <Badge variant={origin.badgeVariant} className="text-[10px] px-1.5 py-0">
+                {origin.label}
+              </Badge>
+            </div>
+          </div>
+        );
+      },
     },
     {
       id: 'contact',
@@ -385,6 +418,19 @@ export function AdminAgentPerformanceDetail() {
     },
   ];
 
+  if (!scopedBrandId) {
+    return (
+      <AdminLayout>
+        <PageContainer>
+          <AccessDeniedState
+            title="Brand Assignment Required"
+            description="Performance details are strictly brand-specific. Ask your System SuperAdmin to assign your Admin User account to a brand."
+          />
+        </PageContainer>
+      </AdminLayout>
+    );
+  }
+
   if (loading) {
     return (
       <AdminLayout>
@@ -419,7 +465,7 @@ export function AdminAgentPerformanceDetail() {
       <PageContainer>
         <PageHeader
           title={agent.name}
-          subtitle={`${agent.agentId} • Detailed work activity, lead pipeline, and performance analytics.`}
+          subtitle={`${agent.agentId} • ${scopedBrandName ? `${scopedBrandName} • ` : ''}Detailed work activity, lead pipeline, and performance analytics.`}
           breadcrumbs={[
             { label: 'Analytics' },
             { label: 'Performance Dashboard', to: '/performance-dashboard' },

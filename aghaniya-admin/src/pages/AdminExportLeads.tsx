@@ -4,6 +4,8 @@ import { Download } from 'lucide-react';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import { FormActions, FormField, PageContainer, PageHeader } from '@/components/shared';
 import { Button, Card, CardContent, NativeSelect } from '@/components/ui';
+import { useAgent } from '@/hooks/useAgent';
+import { useBrand } from '@/hooks/useBrand';
 import { useToast } from '@/hooks/useToast';
 import { exportLeadsToCSV, getAllLeadsAsync, getLeadsByCategoryAsync } from '@/lib/leads';
 import type { LeadCategory } from '@/lib/storage';
@@ -11,17 +13,25 @@ import type { LeadCategory } from '@/lib/storage';
 export function AdminExportLeads() {
   const [category, setCategory] = useState<string>('all');
   const [exporting, setExporting] = useState(false);
+  const { currentAgent } = useAgent();
+  const { activeBrand } = useBrand();
+  const scopedBrandId = activeBrand?.id || currentAgent?.brandId || '';
   const navigate = useNavigate();
   const toast = useToast();
 
   const handleDownload = async () => {
     setExporting(true);
     try {
-      const all = await getAllLeadsAsync();
-      const leads =
+      const rawLeads =
         category === 'all'
-          ? all.filter((l) => !String(l.data?.source || '').toLowerCase().includes('manual'))
+          ? (await getAllLeadsAsync()).filter(
+              (l) => !String(l.data?.source || '').toLowerCase().includes('manual')
+            )
           : await getLeadsByCategoryAsync(category as LeadCategory);
+
+      const leads = scopedBrandId
+        ? rawLeads.filter((l) => (l.brandId || l.data?.brandId) === scopedBrandId)
+        : rawLeads;
 
       const csv = exportLeadsToCSV(leads);
       if (!csv) {

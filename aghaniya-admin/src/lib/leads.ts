@@ -1,4 +1,5 @@
 import { getDatabaseInstance, getStorageInstance } from './firebase';
+import { dispatchWebhookEvent, resolveLeadWebhookFlow } from './webhooks';
 import * as XLSX from 'xlsx';
 import type { ExistingLoanItem, Lead, LeadCategory, LeadData, LeadDocument, PipelineEntry } from './storage';
 import {
@@ -31,6 +32,95 @@ export interface AgentAssignmentTarget {
   email: string;
 }
 
+export interface LeadAssignerInfo {
+  role?: 'admin' | 'manager' | 'superadmin';
+  name?: string;
+  email?: string;
+}
+
+export type LeadOriginKind = 'self' | 'assigned-manager' | 'assigned-admin' | 'assigned' | 'unassigned';
+
+export interface LeadOriginMeta {
+  kind: LeadOriginKind;
+  label: string;
+  shortLabel: string;
+  badgeVariant: 'success' | 'purple' | 'info' | 'neutral';
+  detail?: string;
+}
+
+export function getLeadOriginMeta(
+  lead: Lead,
+  agentContext?: { id?: string; agentId?: string; email?: string }
+): LeadOriginMeta {
+  const data = lead.data || {};
+  const assignedId = lead.assignedTo || data.assignedTo;
+  const assignedAgentId = lead.assignedToAgentId || data.assignedToAgentId;
+  const assignedEmail = data.assignedToEmail;
+  const isAssigned = Boolean(assignedId || assignedAgentId || assignedEmail);
+
+  const firstPipeline = Array.isArray(data.pipeline) ? data.pipeline[0] : undefined;
+  const isLegacySelfCreated =
+    !data.assignedBy &&
+    !data.assignedAt &&
+    !data.assignedByRole &&
+    (firstPipeline?.comment?.toLowerCase().includes('lead created by agent') ||
+      (Boolean(agentContext) &&
+        data.source === 'Manual Entry' &&
+        !data.importedAt &&
+        (firstPipeline?.updatedBy === agentContext?.email || assignedId === agentContext?.id)));
+
+  if (
+    data.leadOrigin === 'self' ||
+    (data.leadOrigin !== 'assigned' &&
+      !data.assignedByRole &&
+      (data.createdByRole === 'agent' || isLegacySelfCreated))
+  ) {
+    return {
+      kind: 'self',
+      label: 'Self-Sourced',
+      shortLabel: 'Self',
+      badgeVariant: 'success',
+      detail: data.createdByName,
+    };
+  }
+
+  if (isAssigned) {
+    const byDetail = data.assignedByName || data.assignedBy;
+    if (data.assignedByRole === 'manager') {
+      return {
+        kind: 'assigned-manager',
+        label: 'Assigned by Manager',
+        shortLabel: 'Manager',
+        badgeVariant: 'purple',
+        detail: byDetail,
+      };
+    }
+    if (data.assignedByRole === 'admin' || data.assignedByRole === 'superadmin') {
+      return {
+        kind: 'assigned-admin',
+        label: 'Assigned by Admin',
+        shortLabel: 'Admin',
+        badgeVariant: 'info',
+        detail: byDetail,
+      };
+    }
+    return {
+      kind: 'assigned',
+      label: 'Admin / Manager',
+      shortLabel: 'Admin / Manager',
+      badgeVariant: 'info',
+      detail: byDetail,
+    };
+  }
+
+  return {
+    kind: 'unassigned',
+    label: 'Unassigned',
+    shortLabel: 'Unassigned',
+    badgeVariant: 'neutral',
+  };
+}
+
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const cleaned: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(obj)) {
@@ -44,14 +134,26 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
 export async function saveLeadAsync(
   category: LeadCategory,
   data: LeadData,
-  assignment?: { assignedTo?: string; assignedToAgentId?: string }
+  assignment?: {
+    assignedTo?: string;
+    assignedToAgentId?: string;
+    brandId?: string;
+    brandName?: string;
+  }
 ): Promise<Lead> {
   const db = ensureDatabase();
   const timestamp = new Date().toISOString();
   const resolvedAssignedTo = assignment?.assignedTo ?? data.assignedTo;
   const resolvedAssignedToAgentId = assignment?.assignedToAgentId ?? data.assignedToAgentId;
+  const resolvedBrandId = assignment?.brandId ?? data.brandId;
+  const resolvedBrandName = assignment?.brandName ?? data.brandName;
 
-  const cleanData = stripUndefined(data as Record<string, unknown>) as LeadData;
+  const cleanData = stripUndefined({
+    ...data,
+    ...(resolvedBrandId ? { brandId: resolvedBrandId } : {}),
+    ...(resolvedBrandName ? { brandName: resolvedBrandName } : {}),
+  } as Record<string, unknown>) as LeadData;
+
   const payload: Record<string, unknown> = {
     category,
     data: cleanData,
@@ -65,19 +167,34 @@ export async function saveLeadAsync(
   if (resolvedAssignedToAgentId) {
     payload.assignedToAgentId = resolvedAssignedToAgentId;
   }
+  if (resolvedBrandId) {
+    payload.brandId = resolvedBrandId;
+  }
+  if (resolvedBrandName) {
+    payload.brandName = resolvedBrandName;
+  }
 
   const leadsRef = ref(db, 'leads');
   const newLeadRef = push(leadsRef);
   await set(newLeadRef, payload);
 
-  return {
+  const createdLead: Lead = {
     id: newLeadRef.key as string,
     category,
     timestamp,
+    ...(resolvedBrandId ? { brandId: resolvedBrandId } : {}),
+    ...(resolvedBrandName ? { brandName: resolvedBrandName } : {}),
     ...(resolvedAssignedTo ? { assignedTo: resolvedAssignedTo } : {}),
     ...(resolvedAssignedToAgentId ? { assignedToAgentId: resolvedAssignedToAgentId } : {}),
     data: cleanData,
   };
+  void dispatchWebhookEvent(
+    resolveLeadWebhookFlow(category),
+    'lead.created',
+    createdLead,
+    resolvedBrandId ? { brandId: resolvedBrandId, brandName: resolvedBrandName } : undefined
+  );
+  return createdLead;
 }
 
 export async function updateLeadAsync(updated: Lead): Promise<boolean> {
@@ -89,6 +206,8 @@ export async function updateLeadAsync(updated: Lead): Promise<boolean> {
 
   const resolvedAssignedTo = updated.assignedTo ?? updated.data?.assignedTo ?? null;
   const resolvedAssignedToAgentId = updated.assignedToAgentId ?? updated.data?.assignedToAgentId ?? null;
+  const resolvedBrandId = updated.brandId ?? updated.data?.brandId ?? null;
+  const resolvedBrandName = updated.brandName ?? updated.data?.brandName ?? null;
 
   await update(leadsRef, {
     category: updated.category,
@@ -96,18 +215,31 @@ export async function updateLeadAsync(updated: Lead): Promise<boolean> {
     timestamp: updated.timestamp,
     assignedTo: resolvedAssignedTo || null,
     assignedToAgentId: resolvedAssignedToAgentId || null,
+    brandId: resolvedBrandId || null,
+    brandName: resolvedBrandName || null,
   });
+  void dispatchWebhookEvent(
+    resolveLeadWebhookFlow(updated.category),
+    'lead.updated',
+    updated,
+    resolvedBrandId
+      ? { brandId: resolvedBrandId, brandName: resolvedBrandName || undefined }
+      : undefined
+  );
   return true;
 }
 
 export async function assignLeadsToAgentAsync(
   leadIds: string[],
-  agent: AgentAssignmentTarget | null
+  agent: AgentAssignmentTarget | null,
+  assigner?: LeadAssignerInfo
 ): Promise<number> {
   if (!leadIds.length) return 0;
   const db = ensureDatabase();
   const now = new Date().toISOString();
-  const actor = getAuth().currentUser?.email || 'Admin';
+  const actor = assigner?.email || getAuth().currentUser?.email || 'Admin';
+  const assignerRole = assigner?.role || 'admin';
+  const assignerName = assigner?.name || actor;
   let updatedCount = 0;
 
   for (const leadId of leadIds) {
@@ -115,8 +247,16 @@ export async function assignLeadsToAgentAsync(
     const snap = await get(leadRef);
     if (!snap.exists()) continue;
 
-    const raw = snap.val() as { data?: LeadData; pipeline?: PipelineEntry[] };
+    const raw = snap.val() as {
+      category?: string;
+      brandId?: string;
+      brandName?: string;
+      data?: LeadData;
+      pipeline?: PipelineEntry[];
+    };
     const existingData: LeadData = raw.data || {};
+    const resolvedBrandId = raw.brandId || existingData.brandId;
+    const resolvedBrandName = raw.brandName || existingData.brandName;
     const currentStatus = existingData.status || 'New';
     const existingPipeline = Array.isArray(existingData.pipeline) ? existingData.pipeline : [];
 
@@ -131,7 +271,10 @@ export async function assignLeadsToAgentAsync(
       assignedToName: agent ? agent.name : null,
       assignedToEmail: agent ? agent.email : null,
       assignedAt: agent ? now : null,
-      assignedBy: actor,
+      assignedBy: agent ? actor : null,
+      assignedByRole: agent ? assignerRole : null,
+      assignedByName: agent ? assignerName : null,
+      leadOrigin: agent ? 'assigned' : existingData.leadOrigin === 'assigned' ? 'website' : existingData.leadOrigin,
       updatedBy: actor,
       lastUpdated: now,
       pipeline: [
@@ -150,6 +293,20 @@ export async function assignLeadsToAgentAsync(
       assignedToAgentId: agent ? agent.agentId : null,
       data: nextData,
     });
+    void dispatchWebhookEvent(
+      resolveLeadWebhookFlow(raw.category || 'contact'),
+      'lead.assigned',
+      {
+        leadId,
+        brandId: resolvedBrandId || null,
+        assignedTo: agent ? agent.id : null,
+        assignedToAgentId: agent ? agent.agentId : null,
+        assignedToName: agent ? agent.name : null,
+      },
+      resolvedBrandId
+        ? { brandId: resolvedBrandId, brandName: resolvedBrandName }
+        : undefined
+    );
     updatedCount++;
   }
 
@@ -169,6 +326,8 @@ type RawLeadSnapshot = {
   category: LeadCategory;
   timestamp: string;
   createdAt?: string;
+  brandId?: string;
+  brandName?: string;
   assignedTo?: string;
   assignedToAgentId?: string;
   data: LeadData;
@@ -177,10 +336,14 @@ type RawLeadSnapshot = {
 function mapLeadSnapshot(id: string, d: RawLeadSnapshot): Lead {
   const assignedTo = d.assignedTo ?? d.data?.assignedTo;
   const assignedToAgentId = d.assignedToAgentId ?? d.data?.assignedToAgentId;
+  const brandId = d.brandId ?? d.data?.brandId;
+  const brandName = d.brandName ?? d.data?.brandName;
   return {
     id,
     category: d.category,
     timestamp: d.timestamp || d.createdAt || new Date().toISOString(),
+    ...(brandId ? { brandId } : {}),
+    ...(brandName ? { brandName } : {}),
     ...(assignedTo ? { assignedTo } : {}),
     ...(assignedToAgentId ? { assignedToAgentId } : {}),
     data: d.data || {},

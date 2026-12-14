@@ -17,6 +17,21 @@ export interface PipelineEntry {
   updatedBy?: string;
 }
 
+export type LeadCommentType = 'follow_up' | 'update_details' | 'general';
+
+export interface LeadComment {
+  id: string;
+  commentType: LeadCommentType;
+  message: string;
+  createdAt: string;
+  authorId?: string;
+  authorName: string;
+  authorRole?: string;
+  authorEmail?: string;
+  notifiedAgentId?: string;
+  notifiedAgentName?: string;
+}
+
 export interface ExistingLoanItem {
   bank: string;
   amount: string;
@@ -62,10 +77,19 @@ export interface LeadData {
   assignedToEmail?: string;
   assignedAt?: string;
   assignedBy?: string;
+  leadOrigin?: 'self' | 'assigned' | 'website' | 'import';
+  createdByRole?: 'admin' | 'manager' | 'agent' | 'superadmin' | 'website';
+  createdById?: string;
+  createdByName?: string;
+  assignedByRole?: 'admin' | 'manager' | 'superadmin';
+  assignedByName?: string;
+  brandId?: string;
+  brandName?: string;
   updatedBy?: string;
   lastUpdated?: string;
   importedAt?: string;
   pipeline?: PipelineEntry[];
+  comments?: LeadComment[];
   documents?: LeadDocument[];
   [key: string]: unknown;
 }
@@ -74,6 +98,8 @@ export interface Lead {
   id: string;
   category: LeadCategory;
   timestamp: string;
+  brandId?: string;
+  brandName?: string;
   assignedTo?: string;
   assignedToAgentId?: string;
   data: LeadData;

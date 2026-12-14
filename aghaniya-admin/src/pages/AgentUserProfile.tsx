@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getAuth, type User as FirebaseAuthUser } from 'firebase/auth';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import {
   AccessDeniedState,
@@ -9,76 +10,49 @@ import {
 } from '@/components/shared';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
-import { getDatabaseInstance } from '@/lib/firebase';
-import { ref, child, get, query, orderByChild, equalTo } from 'firebase/database';
-import { Briefcase, Building, Calendar, Mail, Phone, Shield, User, Users } from 'lucide-react';
-
-interface ManagerInfo {
-  id: string;
-  name?: string;
-  email?: string;
-  phone?: string;
-  agentId?: string;
-  role?: string;
-}
+import { useConfig } from '@/hooks/useConfig';
+import { onAuthChange } from '@/lib/firebase';
+import { resolveManagerInfo, type ManagerInfo } from '@/lib/manager';
+import { Briefcase, Building, Calendar, KeyRound, Layers, Mail, Phone, Shield, User, Users } from 'lucide-react';
 
 export function AgentUserProfile() {
-  const { currentAgent, loading: agentLoading } = useAgent();
+  const { currentAgent, isSuperAdmin, loading: agentLoading } = useAgent();
+  const { companySettings } = useConfig();
+  const [authUser, setAuthUser] = useState<FirebaseAuthUser | null>(() => getAuth()?.currentUser ?? null);
   const [manager, setManager] = useState<ManagerInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const unsubscribe = onAuthChange((u) => {
+      setAuthUser(u);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (agentLoading) return;
+
     const loadManagerInfo = async () => {
       if (!currentAgent?.managerId) {
+        setManager(null);
         setLoading(false);
         return;
       }
 
-      const db = getDatabaseInstance();
-      if (!db) {
-        setLoading(false);
-        return;
-      }
-
+      setLoading(true);
       try {
-        const managerSnap = await get(child(ref(db), `agents/${currentAgent.managerId}`));
-        if (managerSnap.exists()) {
-          setManager({ id: managerSnap.key!, ...(managerSnap.val() as Omit<ManagerInfo, 'id'>) });
-          return;
-        }
-
-        const agentsRef = ref(db, 'agents');
-        const q = query(agentsRef, orderByChild('agentId'), equalTo(currentAgent.managerId));
-        const snapshot = await get(q);
-        if (snapshot.exists()) {
-          let found: ManagerInfo | null = null;
-          snapshot.forEach((childSnap) => {
-            found = { id: childSnap.key!, ...(childSnap.val() as Omit<ManagerInfo, 'id'>) };
-            return true;
-          });
-          if (found) {
-            setManager(found);
-            return;
-          }
-        }
-
-        const adminSnap = await get(child(ref(db), `admins/${currentAgent.managerId}`));
-        if (adminSnap.exists()) {
-          setManager({
-            id: adminSnap.key!,
-            ...(adminSnap.val() as Omit<ManagerInfo, 'id'>),
-            role: 'admin',
-          });
-        }
+        const resolved = await resolveManagerInfo(currentAgent.managerId, currentAgent.brandId);
+        setManager(resolved);
       } catch (error) {
         console.error('Error loading manager:', error);
+        setManager(null);
       } finally {
         setLoading(false);
       }
     };
 
     void loadManagerInfo();
-  }, [currentAgent]);
+  }, [agentLoading, currentAgent]);
 
   const formatDate = (dateString?: string) => {
     if (!dateString) return 'N/A';
@@ -94,6 +68,123 @@ export function AgentUserProfile() {
       <AdminLayout>
         <PageContainer>
           <LoadingState message="Loading profile..." />
+        </PageContainer>
+      </AdminLayout>
+    );
+  }
+
+  if (!currentAgent && isSuperAdmin) {
+    return (
+      <AdminLayout>
+        <PageContainer maxWidth="lg">
+          <PageHeader
+            title="User Profile"
+            subtitle="System administrator account details and platform access."
+            breadcrumbs={[{ label: 'Account' }, { label: 'User Profile' }]}
+            badge={<StatusBadge status="active" />}
+          />
+
+          <Card>
+            <CardHeader>
+              <CardTitle>SuperAdmin Profile</CardTitle>
+              <CardDescription>Authenticated platform administrator details</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Shield className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Role</p>
+                    <p className="text-sm font-semibold">SuperAdmin</p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-info-subtle text-info">
+                    <User className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Full Name</p>
+                    <p className="text-sm font-semibold">
+                      {authUser?.displayName || 'SuperAdmin'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-success-subtle text-success">
+                    <Mail className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted-foreground">Email Address</p>
+                    <p className="text-sm font-semibold break-all">
+                      {authUser?.email || 'Not available'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                    <Building className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Organization</p>
+                    <p className="text-sm font-semibold">
+                      {companySettings.companyName || 'Aghaniya'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                    <Layers className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Access Scope</p>
+                    <p className="text-sm font-semibold">Platform & Multi-Brand Administration</p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                    <KeyRound className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted-foreground">Account UID</p>
+                    <p className="text-sm font-semibold font-mono break-all">
+                      {authUser?.uid || 'N/A'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                    <Calendar className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Last Sign-In</p>
+                    <p className="text-sm font-semibold">
+                      {formatDate(authUser?.metadata?.lastSignInTime)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                    <Calendar className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Account Created</p>
+                    <p className="text-sm font-semibold">
+                      {formatDate(authUser?.metadata?.creationTime)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
         </PageContainer>
       </AdminLayout>
     );
@@ -134,7 +225,9 @@ export function AgentUserProfile() {
                   <Shield className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Agent ID</p>
+                  <p className="text-xs text-muted-foreground">
+                    {currentAgent.role === 'admin' ? 'Admin ID' : 'Agent ID'}
+                  </p>
                   <p className="text-sm font-semibold">{currentAgent.agentId}</p>
                 </div>
               </div>
@@ -178,6 +271,18 @@ export function AgentUserProfile() {
                   <p className="text-sm font-semibold capitalize">{currentAgent.role}</p>
                 </div>
               </div>
+
+              {currentAgent.brandName && (
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+                    <Layers className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Assigned Brand</p>
+                    <p className="text-sm font-semibold">{currentAgent.brandName}</p>
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-start gap-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">

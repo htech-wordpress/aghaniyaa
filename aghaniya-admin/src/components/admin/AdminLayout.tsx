@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { getAuth, type User } from 'firebase/auth';
 import {
+  Bell,
   Briefcase,
+  CheckCheck,
   ChevronDown,
   LogOut,
   Menu,
@@ -14,10 +16,18 @@ import {
   Zap,
 } from 'lucide-react';
 import { onAuthChange, signOutUser } from '@/lib/firebase';
+import {
+  markAllNotificationsReadAsync,
+  markNotificationReadAsync,
+  subscribeToNotifications,
+  type AppNotification,
+} from '@/lib/notifications';
 import { useAgent } from '@/hooks/useAgent';
+import { useBrand } from '@/hooks/useBrand';
 import { useConfig } from '@/hooks/useConfig';
 import { useTheme } from '@/hooks/useTheme';
 import { getNavigationGroups, ROUTE_TITLES } from '@/config/navigation';
+import { BrandLogo } from '@/components/shared';
 import {
   Avatar,
   AvatarFallback,
@@ -51,8 +61,74 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const { currentAgent, isSuperAdmin, accessibleModules } = useAgent();
+  const { activeBrand } = useBrand();
   const { companySettings } = useConfig();
   const { resolvedTheme, toggleTheme } = useTheme();
+  const [notificationsState, setNotificationsState] = useState<{
+    recipientId: string;
+    items: AppNotification[];
+  }>({ recipientId: '', items: [] });
+
+  useEffect(() => {
+    if (!currentAgent?.id) return;
+    const recipientId = currentAgent.id;
+    const unsubscribe = subscribeToNotifications(recipientId, (items) => {
+      setNotificationsState({ recipientId, items });
+    });
+    return () => unsubscribe();
+  }, [currentAgent?.id]);
+
+  const notifications = useMemo(
+    () =>
+      currentAgent?.id && notificationsState.recipientId === currentAgent.id
+        ? notificationsState.items
+        : [],
+    [currentAgent, notificationsState]
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const handleOpenNotification = async (notif: AppNotification) => {
+    if (currentAgent?.id && !notif.read) {
+      await markNotificationReadAsync(currentAgent.id, notif.id);
+    }
+    if (currentAgent?.role === 'agent') {
+      navigate(`/my-leads?leadId=${encodeURIComponent(notif.leadId)}&tab=comments`);
+      return;
+    }
+    const leadsRoute = accessibleModules.includes('leads_website')
+      ? '/leads/website'
+      : accessibleModules.includes('leads_manual')
+        ? '/leads/manual'
+        : '/dashboard';
+    navigate(`${leadsRoute}?leadId=${encodeURIComponent(notif.leadId)}&tab=comments`);
+  };
+
+  const handleMarkAllRead = async () => {
+    if (!currentAgent?.id) return;
+    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
+    if (unreadIds.length === 0) return;
+    await markAllNotificationsReadAsync(currentAgent.id, unreadIds);
+  };
+
+  const effectiveBrandName = isSuperAdmin
+    ? companySettings.companyName || 'Aghaniya'
+    : activeBrand?.name || currentAgent?.brandName || companySettings.companyName || 'Aghaniya';
+  const effectiveBrandLogo = isSuperAdmin
+    ? companySettings.companyLogo
+    : activeBrand?.logoUrl || companySettings.companyLogo;
+  const effectiveLogoFallback = isSuperAdmin || !activeBrand ? '/Brand_Logo.png' : undefined;
+  const effectiveBrandSubtitle = isSuperAdmin
+    ? 'SuperAdmin Portal'
+    : activeBrand
+      ? `${activeBrand.code} Portal`
+      : 'Admin Portal';
+  const effectiveBrandWebsite = isSuperAdmin
+    ? companySettings.website || '#'
+    : activeBrand?.websiteUrl || companySettings.website || '#';
 
   useEffect(() => {
     const unsubscribe = onAuthChange((currentUser) => {
@@ -202,7 +278,7 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
         {/* Brand Header inside Sidebar */}
         <div className="flex h-[3.75rem] items-center justify-between border-b border-sidebar-border px-3">
           <a
-            href={companySettings.website || '#'}
+            href={effectiveBrandWebsite}
             target="_blank"
             rel="noopener noreferrer"
             className={cn(
@@ -210,23 +286,20 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
               collapsed && 'mx-auto'
             )}
           >
-            {companySettings.companyLogo ? (
-              <img
-                src={companySettings.companyLogo}
-                alt={companySettings.companyName || 'Company Logo'}
-                className="h-8 w-8 shrink-0 rounded-md object-contain"
-              />
-            ) : (
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-xs">
-                <Briefcase className="h-4 w-4" aria-hidden="true" />
-              </div>
-            )}
+            <BrandLogo
+              src={effectiveBrandLogo}
+              fallbackSrc={effectiveLogoFallback}
+              name={effectiveBrandName}
+              size="md"
+            />
             {!collapsed && (
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold leading-tight text-foreground">
-                  {companySettings.companyName || 'Aghaniya'}
+                  {effectiveBrandName}
                 </p>
-                <p className="truncate text-[11px] text-muted-foreground">Admin Portal</p>
+                <p className="truncate text-[11px] text-muted-foreground">
+                  {effectiveBrandSubtitle}
+                </p>
               </div>
             )}
           </a>
@@ -264,18 +337,13 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
         <DrawerContent side="left" className="p-0 bg-sidebar text-sidebar-foreground">
           <DrawerHeader className="px-4 py-3.5">
             <DrawerTitle className="flex items-center gap-2.5 text-base">
-              {companySettings.companyLogo ? (
-                <img
-                  src={companySettings.companyLogo}
-                  alt={companySettings.companyName || 'Logo'}
-                  className="h-7 w-7 rounded object-contain"
-                />
-              ) : (
-                <div className="flex h-7 w-7 items-center justify-center rounded bg-primary text-primary-foreground">
-                  <Briefcase className="h-4 w-4" />
-                </div>
-              )}
-              <span>{companySettings.companyName || 'Aghaniya'}</span>
+              <BrandLogo
+                src={effectiveBrandLogo}
+                fallbackSrc={effectiveLogoFallback}
+                name={effectiveBrandName}
+                size="sm"
+              />
+              <span className="truncate">{effectiveBrandName}</span>
             </DrawerTitle>
           </DrawerHeader>
           <div className="flex-1 overflow-hidden">{renderNavContent(false)}</div>
@@ -309,6 +377,12 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {!isSuperAdmin && (activeBrand || currentAgent?.brandName) && (
+              <Badge variant="info" className="hidden sm:inline-flex font-medium">
+                {activeBrand?.name || currentAgent?.brandName}
+              </Badge>
+            )}
+
             <Badge variant="outline" className="hidden md:inline-flex capitalize font-normal">
               {displayRole}
             </Badge>
@@ -327,6 +401,105 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
                 )}
               </IconButton>
             </Tooltip>
+
+            {currentAgent?.id && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label="Notifications"
+                    className="relative h-8 w-8 px-0"
+                  >
+                    <Bell className="h-4 w-4" />
+                    {unreadNotificationsCount > 0 && (
+                      <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold leading-none text-destructive-foreground">
+                        {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                      </span>
+                    )}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-80 sm:w-96 p-0">
+                  <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">Notifications</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {unreadNotificationsCount > 0
+                          ? `${unreadNotificationsCount} unread update${unreadNotificationsCount === 1 ? '' : 's'}`
+                          : 'All caught up'}
+                      </p>
+                    </div>
+                    {unreadNotificationsCount > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => void handleMarkAllRead()}
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        Mark all read
+                      </Button>
+                    )}
+                  </div>
+                  <div className="max-h-80 overflow-y-auto divide-y divide-border">
+                    {notifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+                        No notifications yet. Follow-up requests and comments from your manager or admin will appear here.
+                      </div>
+                    ) : (
+                      notifications.slice(0, 20).map((notif) => (
+                        <button
+                          key={notif.id}
+                          type="button"
+                          onClick={() => void handleOpenNotification(notif)}
+                          className={cn(
+                            'flex w-full items-start gap-2.5 px-3.5 py-3 text-left transition-colors hover:bg-accent/70',
+                            !notif.read && 'bg-primary/5'
+                          )}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'mt-1.5 h-2 w-2 shrink-0 rounded-full',
+                              notif.read ? 'bg-transparent' : 'bg-primary'
+                            )}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-semibold text-foreground truncate">
+                                {notif.title}
+                              </p>
+                              <Badge
+                                variant={
+                                  notif.commentType === 'follow_up'
+                                    ? 'warning'
+                                    : notif.commentType === 'update_details'
+                                      ? 'info'
+                                      : 'neutral'
+                                }
+                                className="shrink-0 text-[10px]"
+                              >
+                                {notif.commentType === 'follow_up'
+                                  ? 'Follow-Up'
+                                  : notif.commentType === 'update_details'
+                                    ? 'Update'
+                                    : 'Comment'}
+                              </Badge>
+                            </div>
+                            <p className="text-xs text-foreground/90 line-clamp-2">{notif.message}</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              From {notif.senderName} ({notif.senderRole}) •{' '}
+                              {new Date(notif.createdAt).toLocaleString()}
+                            </p>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

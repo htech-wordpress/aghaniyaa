@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import {
   AccessDeniedState,
@@ -29,13 +30,9 @@ import { useAgent } from '@/hooks/useAgent';
 import { useToast } from '@/hooks/useToast';
 import { getDatabaseInstance } from '@/lib/firebase';
 import { ref, get, set, child } from 'firebase/database';
-import { Building2, CreditCard, Mail, Save, Settings2 } from 'lucide-react';
-
-interface PaymentSettings {
-  razorpayKeyId: string;
-  razorpayKeySecret: string;
-  enabled: boolean;
-}
+import { Building2, Mail, Save, Settings2, Webhook } from 'lucide-react';
+import { SystemSettingsTab } from '@/components/admin/settings/SystemSettingsTab';
+import { WebhookSettingsTab } from '@/components/admin/webhooks/WebhookSettingsTab';
 
 interface EmailSettings {
   smtpHost: string;
@@ -56,23 +53,56 @@ interface CompanySettings {
   website: string;
 }
 
-interface SystemSettings {
-  maxAgents: number;
-  enableAgentLimit: boolean;
-}
+export type SuperAdminSection = 'system' | 'webhooks' | 'email' | 'company';
 
-export function AdminSuperAdminSettings() {
+const SECTION_META: Record<SuperAdminSection, { title: string; subtitle: string; breadcrumb: string }> = {
+  system: {
+    title: 'System Settings',
+    subtitle: 'Configure agent creation quotas and operational limits separately for each brand.',
+    breadcrumb: 'System',
+  },
+  webhooks: {
+    title: 'Webhooks Configuration',
+    subtitle: 'Connect brand-scoped webhooks for Website Leads, Job Applications, Branches, Site Statistics, and Contacts.',
+    breadcrumb: 'Webhooks',
+  },
+  email: {
+    title: 'Email Configuration',
+    subtitle: 'Configure SMTP server credentials and sender identity for automated emails.',
+    breadcrumb: 'Email',
+  },
+  company: {
+    title: 'Company Information',
+    subtitle: 'Manage corporate portal branding, fallback identity, logo, and default contact metadata.',
+    breadcrumb: 'Company',
+  },
+};
+
+export function AdminSuperAdminSettings({ section }: { section?: SuperAdminSection }) {
   const { isSuperAdmin, loading: agentLoading } = useAgent();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
+
+  const initialTab = section || searchParams.get('tab') || 'system';
+  const [activeTab, setActiveTab] = useState(
+    ['system', 'webhooks', 'email', 'company'].includes(initialTab)
+      ? initialTab
+      : 'system'
+  );
+
+  useEffect(() => {
+    if (section) {
+      setActiveTab(section);
+      return;
+    }
+    const qTab = searchParams.get('tab');
+    if (qTab && ['system', 'webhooks', 'email', 'company'].includes(qTab)) {
+      setActiveTab(qTab);
+    }
+  }, [section, searchParams]);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-
-  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>({
-    razorpayKeyId: '',
-    razorpayKeySecret: '',
-    enabled: false,
-  });
 
   const [emailSettings, setEmailSettings] = useState<EmailSettings>({
     smtpHost: '',
@@ -93,11 +123,6 @@ export function AdminSuperAdminSettings() {
     website: '',
   });
 
-  const [systemSettings, setSystemSettings] = useState<SystemSettings>({
-    maxAgents: 100,
-    enableAgentLimit: true,
-  });
-
   const loadSettings = useCallback(async () => {
     const db = getDatabaseInstance();
     if (!db) {
@@ -107,17 +132,13 @@ export function AdminSuperAdminSettings() {
 
     setLoading(true);
     try {
-      const [paymentSnap, emailSnap, companySnap, systemSnap] = await Promise.all([
-        get(child(ref(db), 'settings/payment')),
+      const [emailSnap, companySnap] = await Promise.all([
         get(child(ref(db), 'settings/email')),
         get(child(ref(db), 'settings/company')),
-        get(child(ref(db), 'settings/system')),
       ]);
 
-      if (paymentSnap.exists()) setPaymentSettings(paymentSnap.val() as PaymentSettings);
       if (emailSnap.exists()) setEmailSettings(emailSnap.val() as EmailSettings);
       if (companySnap.exists()) setCompanySettings(companySnap.val() as CompanySettings);
-      if (systemSnap.exists()) setSystemSettings(systemSnap.val() as SystemSettings);
     } catch (error) {
       console.error('Error loading settings:', error);
       toast.error('Failed to load settings');
@@ -136,7 +157,7 @@ export function AdminSuperAdminSettings() {
 
   const saveSetting = async (
     path: string,
-    data: PaymentSettings | EmailSettings | CompanySettings | SystemSettings,
+    data: EmailSettings | CompanySettings,
     name: string
   ) => {
     const db = getDatabaseInstance();
@@ -173,147 +194,62 @@ export function AdminSuperAdminSettings() {
     );
   }
 
+  const currentSectionMeta = section ? SECTION_META[section] : null;
+
   return (
     <AdminLayout>
       <PageContainer maxWidth="lg">
         <PageHeader
-          title="SuperAdmin Settings"
-          subtitle="Configure global platform limits, payment gateway, SMTP email, and branding."
-          breadcrumbs={[{ label: 'Configuration' }, { label: 'SuperAdmin Settings' }]}
+          title={currentSectionMeta ? currentSectionMeta.title : 'SuperAdmin Settings'}
+          subtitle={
+            currentSectionMeta
+              ? currentSectionMeta.subtitle
+              : 'Configure global platform limits, SMTP email, branding, and corporate site webhooks.'
+          }
+          breadcrumbs={[
+            { label: 'Configuration' },
+            { label: currentSectionMeta ? currentSectionMeta.breadcrumb : 'SuperAdmin Settings' },
+          ]}
         />
 
-        <Tabs defaultValue="system" className="w-full space-y-4">
-          <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto">
-            <TabsTrigger value="system" className="gap-2 py-2">
-              <Settings2 className="h-4 w-4" />
-              System
-            </TabsTrigger>
-            <TabsTrigger value="payment" className="gap-2 py-2">
-              <CreditCard className="h-4 w-4" />
-              Payment
-            </TabsTrigger>
-            <TabsTrigger value="email" className="gap-2 py-2">
-              <Mail className="h-4 w-4" />
-              Email
-            </TabsTrigger>
-            <TabsTrigger value="company" className="gap-2 py-2">
-              <Building2 className="h-4 w-4" />
-              Company
-            </TabsTrigger>
-          </TabsList>
+        <Tabs
+          value={section || activeTab}
+          onValueChange={(val) => {
+            if (section) return;
+            setActiveTab(val);
+            const next = new URLSearchParams(searchParams);
+            next.set('tab', val);
+            setSearchParams(next, { replace: true });
+          }}
+          className="w-full space-y-4"
+        >
+          {!section && (
+            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto">
+              <TabsTrigger value="system" className="gap-2 py-2">
+                <Settings2 className="h-4 w-4" />
+                System
+              </TabsTrigger>
+              <TabsTrigger value="webhooks" className="gap-2 py-2">
+                <Webhook className="h-4 w-4" />
+                Webhooks
+              </TabsTrigger>
+              <TabsTrigger value="email" className="gap-2 py-2">
+                <Mail className="h-4 w-4" />
+                Email
+              </TabsTrigger>
+              <TabsTrigger value="company" className="gap-2 py-2">
+                <Building2 className="h-4 w-4" />
+                Company
+              </TabsTrigger>
+            </TabsList>
+          )}
 
-          <TabsContent value="system">
-            <Card>
-              <CardHeader>
-                <CardTitle>System Configuration</CardTitle>
-                <CardDescription>Control organization-wide quotas and operational limits.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-4">
-                  <div className="space-y-0.5">
-                    <Label htmlFor="enable-agent-limit">Enable Agent Creation Limit</Label>
-                    <p className="text-xs text-muted-foreground">
-                      Prevent non-SuperAdmin users from creating agents beyond the cap.
-                    </p>
-                  </div>
-                  <Switch
-                    id="enable-agent-limit"
-                    checked={systemSettings.enableAgentLimit}
-                    onCheckedChange={(checked) =>
-                      setSystemSettings({ ...systemSettings, enableAgentLimit: checked })
-                    }
-                  />
-                </div>
-
-                <FormField
-                  label="Maximum Number of Agents"
-                  htmlFor="max-agents"
-                  description="Admins will not be able to create more than this number of agents."
-                  className="max-w-sm"
-                >
-                  <Input
-                    id="max-agents"
-                    type="number"
-                    min={1}
-                    max={10000}
-                    value={systemSettings.maxAgents}
-                    disabled={!systemSettings.enableAgentLimit}
-                    onChange={(e) =>
-                      setSystemSettings({
-                        ...systemSettings,
-                        maxAgents: parseInt(e.target.value, 10) || 0,
-                      })
-                    }
-                  />
-                </FormField>
-
-                <FormActions>
-                  <Button
-                    loading={saving}
-                    onClick={() => void saveSetting('settings/system', systemSettings, 'System')}
-                  >
-                    <Save className="h-4 w-4" />
-                    Save System Settings
-                  </Button>
-                </FormActions>
-              </CardContent>
-            </Card>
+          <TabsContent value="webhooks">
+            <WebhookSettingsTab />
           </TabsContent>
 
-          <TabsContent value="payment">
-            <Card>
-              <CardHeader>
-                <CardTitle>Payment Gateway Settings</CardTitle>
-                <CardDescription>Configure Razorpay integration credentials.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-4">
-                  <div className="space-y-0.5">
-                    <Label htmlFor="payment-enabled">Enable Payment Gateway</Label>
-                    <p className="text-xs text-muted-foreground">Allow online payment collection via Razorpay.</p>
-                  </div>
-                  <Switch
-                    id="payment-enabled"
-                    checked={paymentSettings.enabled}
-                    onCheckedChange={(checked) =>
-                      setPaymentSettings({ ...paymentSettings, enabled: checked })
-                    }
-                  />
-                </div>
-
-                <FormSection title="Razorpay Credentials">
-                  <FormField label="Razorpay Key ID" htmlFor="razorpay-key-id">
-                    <Input
-                      id="razorpay-key-id"
-                      value={paymentSettings.razorpayKeyId}
-                      onChange={(e) =>
-                        setPaymentSettings({ ...paymentSettings, razorpayKeyId: e.target.value })
-                      }
-                    />
-                  </FormField>
-                  <FormField label="Razorpay Key Secret" htmlFor="razorpay-key-secret">
-                    <Input
-                      id="razorpay-key-secret"
-                      type="password"
-                      value={paymentSettings.razorpayKeySecret}
-                      onChange={(e) =>
-                        setPaymentSettings({ ...paymentSettings, razorpayKeySecret: e.target.value })
-                      }
-                    />
-                  </FormField>
-                </FormSection>
-
-                <FormActions>
-                  <Button
-                    loading={saving}
-                    onClick={() => void saveSetting('settings/payment', paymentSettings, 'Payment')}
-                  >
-                    <Save className="h-4 w-4" />
-                    Save Payment Settings
-                  </Button>
-                </FormActions>
-              </CardContent>
-            </Card>
+          <TabsContent value="system">
+            <SystemSettingsTab />
           </TabsContent>
 
           <TabsContent value="email">

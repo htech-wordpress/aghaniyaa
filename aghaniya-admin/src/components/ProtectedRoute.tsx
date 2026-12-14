@@ -1,16 +1,25 @@
 import React from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAgent } from '@/hooks/useAgent';
-import { LoadingState } from '@/components/shared';
+import { ADMIN_MODULES } from '@/config/modules';
+import { AdminLayout } from '@/components/admin/AdminLayout';
+import { AccessDeniedState, LoadingState, PageContainer } from '@/components/shared';
+import { Button } from '@/components/ui';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
   requiredModule?: string | string[];
+  disallowSuperAdmin?: boolean;
 }
 
-export function ProtectedRoute({ children, requiredModule }: ProtectedRouteProps) {
+export function ProtectedRoute({
+  children,
+  requiredModule,
+  disallowSuperAdmin = false,
+}: ProtectedRouteProps) {
   const { currentAgent, isSuperAdmin, accessibleModules, loading } = useAgent();
   const location = useLocation();
+  const navigate = useNavigate();
 
   if (loading) {
     return (
@@ -24,6 +33,24 @@ export function ProtectedRoute({ children, requiredModule }: ProtectedRouteProps
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
+  if (disallowSuperAdmin && isSuperAdmin) {
+    return (
+      <AdminLayout>
+        <PageContainer>
+          <AccessDeniedState
+            title="Brand Admin Permission Required"
+            description="This module is restricted to Brand Administrators based on assigned permissions and is not applicable to System SuperAdmin accounts."
+            action={
+              <Button size="sm" onClick={() => navigate('/brands')}>
+                Go to Brand Management
+              </Button>
+            }
+          />
+        </PageContainer>
+      </AdminLayout>
+    );
+  }
+
   if (requiredModule) {
     const requiredList = Array.isArray(requiredModule) ? requiredModule : [requiredModule];
     const hasAccess =
@@ -32,13 +59,27 @@ export function ProtectedRoute({ children, requiredModule }: ProtectedRouteProps
       requiredList.some((mod) => accessibleModules.includes(mod));
 
     if (!hasAccess) {
-      console.warn(`Access denied to module: ${requiredModule} for user: ${currentAgent?.email}`);
-      const fallback = isSuperAdmin
-        ? '/superadmin'
+      console.warn(`Access denied to module: ${requiredList.join(', ')} for user: ${currentAgent?.email}`);
+      const firstPermittedPath = isSuperAdmin
+        ? '/brands'
         : currentAgent?.role === 'agent' && !accessibleModules.includes('dashboard')
           ? '/my-leads'
-          : '/dashboard';
-      return <Navigate to={fallback} replace />;
+          : ADMIN_MODULES.find((m) => m.id !== 'superadmin' && accessibleModules.includes(m.id))?.path;
+
+      if (firstPermittedPath && firstPermittedPath !== location.pathname) {
+        return <Navigate to={firstPermittedPath} replace />;
+      }
+
+      return (
+        <AdminLayout>
+          <PageContainer>
+            <AccessDeniedState
+              title="No Module Permissions Assigned"
+              description="You do not currently have permission to access this module. Contact your SuperAdmin to assign module permissions."
+            />
+          </PageContainer>
+        </AdminLayout>
+      );
     }
   }
 

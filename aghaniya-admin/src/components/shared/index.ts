@@ -1,3 +1,4 @@
+export * from './BrandLogo';
 export * from './ConfirmationDialog';
 export * from './DataTable';
 export * from './ErrorBoundary';

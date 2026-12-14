@@ -7,6 +7,8 @@ export interface AgentPerformanceRecord {
   email: string;
   phone?: string;
   role: 'admin' | 'manager' | 'agent';
+  brandId?: string;
+  brandName?: string;
   employmentType?: string;
   managerId?: string;
   managerName?: string;
@@ -50,6 +52,8 @@ export interface CategoryDistributionPoint {
 }
 
 export interface RawRTDBLead {
+  brandId?: string;
+  brandName?: string;
   assignedTo?: string;
   assignedToAgentId?: string;
   category?: string;
@@ -85,10 +89,14 @@ export function normalizeLeadRecord(id: string, raw: RawRTDBLead): Lead & {
   assignedToAgentId?: string;
 } {
   if (raw.data) {
+    const brandId = raw.brandId || raw.data.brandId;
+    const brandName = raw.brandName || raw.data.brandName;
     return {
       id,
       category: (raw.category as LeadCategory) || 'contact',
       timestamp: raw.timestamp || raw.createdAt || new Date().toISOString(),
+      ...(brandId ? { brandId } : {}),
+      ...(brandName ? { brandName } : {}),
       data: {
         ...raw.data,
         status: raw.data.status || raw.status || 'New',
@@ -102,6 +110,8 @@ export function normalizeLeadRecord(id: string, raw: RawRTDBLead): Lead & {
     id,
     category: (raw.loanType || raw.category || 'contact') as LeadCategory,
     timestamp: raw.createdAt || raw.timestamp || new Date().toISOString(),
+    ...(raw.brandId ? { brandId: raw.brandId } : {}),
+    ...(raw.brandName ? { brandName: raw.brandName } : {}),
     data: {
       fullName: raw.fullName || raw.name || '',
       name: raw.name || raw.fullName || '',

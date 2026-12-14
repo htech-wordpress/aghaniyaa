@@ -31,10 +31,13 @@ import {
   type ColumnDef,
   type SortState,
 } from '@/components/shared';
+import { useAgent } from '@/hooks/useAgent';
 import { useToast } from '@/hooks/useToast';
+import { useBrand } from '@/hooks/useBrand';
 import {
   assignLeadsToAgentAsync,
   exportLeadsToCSV,
+  getLeadOriginMeta,
   saveLeadAsync,
   subscribeToLeads,
   updateLeadAsync,
@@ -46,7 +49,7 @@ import { get, ref } from 'firebase/database';
 import { LeadDetailsDialog } from './LeadDetailsDialog';
 
 type Props = {
-  category: LeadCategory | 'all' | 'manual';
+  category: LeadCategory | 'all' | 'manual' | 'website_and_contacts';
   title?: string;
 };
 
@@ -69,8 +72,17 @@ export interface AssignableAgentOption extends AgentAssignmentTarget {
 
 export function LeadsPage({ category, title = 'Leads' }: Props) {
   const toast = useToast();
+  const { currentAgent, isManager, isSuperAdmin, accessibleModules } = useAgent();
+  const { activeBrandId, activeBrand } = useBrand();
+  const canImportLeads = !isSuperAdmin && accessibleModules.includes('leads_import');
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { search, pathname } = useLocation();
+  const [searchParams, setSearchParams] = useState(() => new URLSearchParams(search));
+  useEffect(() => {
+    setSearchParams(new URLSearchParams(search));
+  }, [search]);
+  const qLeadId = searchParams.get('leadId');
+  const qTab = searchParams.get('tab');
 
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -78,6 +90,7 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
   const [pageSize, setPageSize] = useState<number>(10);
 
   const [statusFilter, setStatusFilter] = useState<string>('All');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'website' | 'contact'>('all');
   const [loanTypeFilter, setLoanTypeFilter] = useState<string>('All');
   const [sourceFilter, setSourceFilter] = useState<string>('All');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('All');
@@ -123,12 +136,16 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
           snap.forEach((childSnap) => {
             const d = childSnap.val() as {
               agentId?: string;
+              brandId?: string;
               email?: string;
               name?: string;
               role?: string;
               status?: string;
             };
             if (d.email) map[d.email] = { name: d.name || d.email, role: d.role || 'agent' };
+            if (activeBrandId && activeBrandId !== 'all' && d.brandId !== activeBrandId) {
+              return;
+            }
             list.push({
               id: childSnap.key!,
               agentId: d.agentId || '',
@@ -147,26 +164,32 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
       }
     };
     void fetchAgents();
-  }, []);
+  }, [activeBrandId]);
 
   useEffect(() => {
     const params = new URLSearchParams(search);
     const qStatus = params.get('status');
     const qLoan = params.get('loanType');
     const qSource = params.get('source');
+    const qChannel = params.get('channel');
     if (qStatus) setStatusFilter(qStatus);
     if (qLoan) setLoanTypeFilter(qLoan);
     if (qSource) setSourceFilter(qSource);
+    if (qChannel === 'contact' || qChannel === 'website' || qChannel === 'all') {
+      setChannelFilter(qChannel);
+    }
   }, [search]);
 
   const params2 = new URLSearchParams(search);
-  const qCategory = params2.get('category') as (LeadCategory | 'all' | 'manual') | null;
+  const qCategory = params2.get('category') as (LeadCategory | 'all' | 'manual' | 'website_and_contacts') | null;
   const effectiveCategory = qCategory || category;
 
   useEffect(() => {
     setLoading(true);
     const subCategory =
-      effectiveCategory === 'all' || effectiveCategory === 'manual'
+      effectiveCategory === 'all' ||
+      effectiveCategory === 'manual' ||
+      effectiveCategory === 'website_and_contacts'
         ? undefined
         : (effectiveCategory as LeadCategory);
 
@@ -178,26 +201,51 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
     return () => unsub();
   }, [effectiveCategory]);
 
-  // Keep open drawer synced with live updates
+  // Keep open drawer synced with live updates & support ?leadId= deep links
   useEffect(() => {
+    if (qLeadId && qLeadId !== selectedLead?.id && leads.length > 0) {
+      const target = leads.find((l) => l.id === qLeadId);
+      if (target) {
+        setSelectedLead(target);
+        return;
+      }
+    }
     if (selectedLead) {
       const fresh = leads.find((l) => l.id === selectedLead.id);
       if (fresh && JSON.stringify(fresh.data) !== JSON.stringify(selectedLead.data)) {
         setSelectedLead(fresh);
       }
     }
-  }, [leads, selectedLead]);
+  }, [leads, qLeadId, selectedLead]);
 
   const manualPredicate = (l: Lead) => String(l.data?.source || '').toLowerCase().includes('manual');
 
   const displayedLeads = useMemo(() => {
-    if (effectiveCategory === 'all') return leads.filter((l) => !manualPredicate(l));
-    if (effectiveCategory === 'manual') return leads.filter(manualPredicate);
-    return leads.filter((l) => l.category === effectiveCategory);
-  }, [leads, effectiveCategory]);
+    const brandFiltered =
+      activeBrandId && activeBrandId !== 'all'
+        ? leads.filter((l) => !l.brandId || l.brandId === activeBrandId)
+        : leads;
+
+    if (effectiveCategory === 'website_and_contacts') {
+      return brandFiltered.filter((l) => !manualPredicate(l) && l.category !== 'careers');
+    }
+    if (effectiveCategory === 'all') return brandFiltered.filter((l) => !manualPredicate(l));
+    if (effectiveCategory === 'manual') return brandFiltered.filter(manualPredicate);
+    return brandFiltered.filter((l) => l.category === effectiveCategory);
+  }, [leads, effectiveCategory, activeBrandId]);
+
+  const channelFilteredLeads = useMemo(() => {
+    if (effectiveCategory !== 'website_and_contacts' || channelFilter === 'all') {
+      return displayedLeads;
+    }
+    if (channelFilter === 'contact') {
+      return displayedLeads.filter((l) => l.category === 'contact');
+    }
+    return displayedLeads.filter((l) => l.category !== 'contact');
+  }, [displayedLeads, effectiveCategory, channelFilter]);
 
   const processedLeads = useMemo(() => {
-    const filtered = displayedLeads.filter((l) => {
+    const filtered = channelFilteredLeads.filter((l) => {
       const status = l.data?.status || 'New';
       const loanType = l.data?.loanType || '';
       const source = l.data?.source || 'Website Leads';
@@ -256,7 +304,7 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
       return 0;
     });
   }, [
-    displayedLeads,
+    channelFilteredLeads,
     statusFilter,
     loanTypeFilter,
     sourceFilter,
@@ -275,7 +323,11 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
       const targetAgent = bulkAssignAgentId
         ? agentsList.find((a) => a.id === bulkAssignAgentId) || null
         : null;
-      const count = await assignLeadsToAgentAsync(selectedIds, targetAgent);
+      const count = await assignLeadsToAgentAsync(selectedIds, targetAgent, {
+        role: isManager ? 'manager' : isSuperAdmin ? 'superadmin' : 'admin',
+        name: currentAgent?.name,
+        email: getAuth().currentUser?.email || currentAgent?.email,
+      });
       toast.success(
         targetAgent
           ? `Assigned ${count} lead(s) to ${targetAgent.name}`
@@ -308,6 +360,9 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
       : undefined;
     const now = new Date().toISOString();
 
+    const actorRole = isManager ? 'manager' : isSuperAdmin ? 'superadmin' : 'admin';
+    const actorName = currentAgent?.name || currentUser;
+
     try {
       await saveLeadAsync(
         addForm.category,
@@ -320,6 +375,9 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
           amount: addForm.amount,
           source: addForm.source || 'Manual Entry',
           status: 'New',
+          leadOrigin: assignedAgent ? 'assigned' : undefined,
+          createdByRole: actorRole,
+          createdByName: actorName,
           updatedBy: currentUser,
           lastUpdated: now,
           ...(assignedAgent
@@ -330,6 +388,8 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
                 assignedToEmail: assignedAgent.email,
                 assignedAt: now,
                 assignedBy: currentUser,
+                assignedByRole: actorRole,
+                assignedByName: actorName,
               }
             : {}),
           pipeline: [
@@ -343,8 +403,11 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
             },
           ],
         },
-        assignedAgent
-          ? { assignedTo: assignedAgent.id, assignedToAgentId: assignedAgent.agentId }
+        assignedAgent || activeBrand
+          ? {
+              ...(assignedAgent ? { assignedTo: assignedAgent.id, assignedToAgentId: assignedAgent.agentId } : {}),
+              ...(activeBrand ? { brandId: activeBrand.id, brandName: activeBrand.name } : {}),
+            }
           : undefined
       );
       toast.success('Lead added successfully');
@@ -414,6 +477,16 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
 
   const activeFilters: ActiveFilterChip[] = [
     ...(searchQuery ? [{ key: 'search', label: 'Search', value: searchQuery, onRemove: () => setSearchQuery('') }] : []),
+    ...(effectiveCategory === 'website_and_contacts' && channelFilter !== 'all'
+      ? [
+          {
+            key: 'channel',
+            label: 'Channel',
+            value: channelFilter === 'contact' ? 'Contact Inquiries' : 'Website Loan Leads',
+            onRemove: () => setChannelFilter('all'),
+          },
+        ]
+      : []),
     ...(statusFilter !== 'All' ? [{ key: 'status', label: 'Status', value: statusFilter, onRemove: () => setStatusFilter('All') }] : []),
     ...(loanTypeFilter !== 'All' ? [{ key: 'loanType', label: 'Loan Type', value: loanTypeFilter, onRemove: () => setLoanTypeFilter('All') }] : []),
     ...(sourceFilter !== 'All' ? [{ key: 'source', label: 'Source', value: sourceFilter, onRemove: () => setSourceFilter('All') }] : []),
@@ -436,6 +509,7 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
 
   const clearAllFilters = () => {
     setSearchQuery('');
+    setChannelFilter('all');
     setStatusFilter('All');
     setLoanTypeFilter('All');
     setSourceFilter('All');
@@ -476,11 +550,20 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
     },
     {
       id: 'loanType',
-      header: 'Loan Type',
+      header: effectiveCategory === 'website_and_contacts' ? 'Loan / Channel' : 'Loan Type',
       sortable: true,
       hideable: true,
       cell: (lead) =>
-        lead.data?.loanType ? (
+        lead.category === 'contact' ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="info">Contact Inquiry</Badge>
+            {lead.data?.reason && (
+              <span className="text-xs text-muted-foreground capitalize">
+                {String(lead.data.reason).replace(/-/g, ' ')}
+              </span>
+            )}
+          </div>
+        ) : lead.data?.loanType ? (
           <Badge variant="purple">{lead.data.loanType}</Badge>
         ) : (
           <span className="text-muted-foreground">-</span>
@@ -507,17 +590,23 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
         const ownerId = lead.assignedTo || lead.data?.assignedTo;
         const matched = ownerId ? agentsById.get(ownerId) : undefined;
         const label = matched?.name || lead.data?.assignedToName || lead.data?.assignedToEmail;
+        const origin = getLeadOriginMeta(lead);
         if (!label) {
-          return <span className="text-xs text-muted-foreground">Unassigned</span>;
+          return <Badge variant={origin.badgeVariant}>{origin.label}</Badge>;
         }
         return (
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-1">
             <p className="text-xs font-medium text-foreground truncate">{label}</p>
-            {(matched?.agentId || lead.assignedToAgentId) && (
-              <p className="text-[11px] text-muted-foreground font-mono">
-                {matched?.agentId || lead.assignedToAgentId}
-              </p>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(matched?.agentId || lead.assignedToAgentId) && (
+                <span className="text-[11px] text-muted-foreground font-mono">
+                  {matched?.agentId || lead.assignedToAgentId}
+                </span>
+              )}
+              <Badge variant={origin.badgeVariant} className="text-[10px] px-1.5 py-0">
+                {origin.label}
+              </Badge>
+            </div>
           </div>
         );
       },
@@ -579,14 +668,16 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
                 <FileSpreadsheet className="h-4 w-4" />
                 Template
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigate('/import')}
-              >
-                <Upload className="h-4 w-4" />
-                Import &amp; Assign
-              </Button>
+              {canImportLeads && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate('/import')}
+                >
+                  <Upload className="h-4 w-4" />
+                  Import &amp; Assign
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => setShowExportDialog(true)}>
                 <Download className="h-4 w-4" />
                 Export CSV
@@ -652,7 +743,9 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
               >
                 <option value="All">All Sources</option>
                 <option value="Website Leads">Website Leads</option>
-                {category !== 'all' && <option value="Manual Entry">Manual Entry</option>}
+                {effectiveCategory !== 'all' && effectiveCategory !== 'website_and_contacts' && (
+                  <option value="Manual Entry">Manual Entry</option>
+                )}
               </NativeSelect>
             </div>
             <div className="w-full sm:w-36">
@@ -709,13 +802,54 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
             </div>
           </FilterBar>
 
-          {effectiveCategory === 'all' && (
+          {effectiveCategory === 'website_and_contacts' && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { key: 'all', label: 'All Channels', count: displayedLeads.length },
+                  {
+                    key: 'website',
+                    label: 'Website Loan Leads',
+                    count: displayedLeads.filter((l) => l.category !== 'contact').length,
+                  },
+                  {
+                    key: 'contact',
+                    label: 'Contact Inquiries',
+                    count: displayedLeads.filter((l) => l.category === 'contact').length,
+                  },
+                ] as const
+              ).map((tab) => {
+                const active = channelFilter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => {
+                      setChannelFilter(tab.key);
+                      if (tab.key === 'contact') setLoanTypeFilter('All');
+                      setPage(1);
+                    }}
+                    className={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
+                    }`}
+                  >
+                    {tab.label} ({tab.count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {(effectiveCategory === 'all' ||
+            (effectiveCategory === 'website_and_contacts' && channelFilter !== 'contact')) && (
             <div className="flex gap-1.5 overflow-x-auto pb-1">
               {LOAN_TYPE_TABS.map((type) => {
                 const count =
                   type === 'All'
-                    ? displayedLeads.length
-                    : displayedLeads.filter((l) => l.data?.loanType === type).length;
+                    ? channelFilteredLeads.length
+                    : channelFilteredLeads.filter((l) => l.data?.loanType === type).length;
                 const active = loanTypeFilter === type;
                 return (
                   <button
@@ -811,7 +945,25 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
         <LeadDetailsDialog
           lead={selectedLead}
           agents={agentsList}
-          onClose={() => setSelectedLead(null)}
+          defaultTab={
+            qTab === 'comments' ||
+            qTab === 'pipeline' ||
+            qTab === 'details' ||
+            qTab === 'documents' ||
+            qTab === 'edit'
+              ? qTab
+              : 'update'
+          }
+          onClose={() => {
+            setSelectedLead(null);
+            if (qLeadId || qTab) {
+              const next = new URLSearchParams(search);
+              next.delete('leadId');
+              next.delete('tab');
+              const qs = next.toString();
+              navigate(qs ? `${pathname}?${qs}` : pathname, { replace: true });
+            }
+          }}
           onUpdate={handleUpdateLead}
         />
       )}
@@ -886,12 +1038,12 @@ export function LeadsPage({ category, title = 'Leads' }: Props) {
         </DialogContent>
       </Dialog>
 
-      {/* Add Manual Lead Dialog */}
+      {/* Add Lead Dialog */}
       <Dialog open={showAddDialog} onOpenChange={(open) => !isSavingLead && setShowAddDialog(open)}>
         <DialogContent className="max-w-lg" preventDismiss={isSavingLead}>
           <DialogHeader>
             <DialogTitle>Add New Lead</DialogTitle>
-            <DialogDescription>Create a manual lead entry in the system.</DialogDescription>
+            <DialogDescription>Add a new lead record to the system.</DialogDescription>
           </DialogHeader>
           <form onSubmit={(e) => void handleAddLead(e)} className="space-y-4">
             <FormField label="Full Name" htmlFor="add-lead-name" required error={addErrors.name}>

@@ -9,48 +9,33 @@ import {
 } from '@/components/shared';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
-import { getDatabaseInstance } from '@/lib/firebase';
-import { ref, get } from 'firebase/database';
+import { resolveManagerInfo, type ManagerInfo } from '@/lib/manager';
 import { Building, Mail, MessageCircle, Phone, Shield, User } from 'lucide-react';
-
-interface ManagerRecord {
-  id: string;
-  name?: string;
-  agentId?: string;
-  email?: string;
-  phone?: string;
-  department?: string;
-  role?: string;
-}
 
 export function AgentContactManager() {
   const { currentAgent, loading: agentLoading } = useAgent();
-  const [manager, setManager] = useState<ManagerRecord | null>(null);
+  const [manager, setManager] = useState<ManagerInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadManagerInfo = useCallback(async () => {
+    if (agentLoading) return;
     if (!currentAgent?.managerId) {
+      setManager(null);
       setLoading(false);
       return;
     }
 
-    const db = getDatabaseInstance();
-    if (!db) {
-      setLoading(false);
-      return;
-    }
-
+    setLoading(true);
     try {
-      const snapshot = await get(ref(db, `agents/${currentAgent.managerId}`));
-      if (snapshot.exists()) {
-        setManager({ id: snapshot.key!, ...(snapshot.val() as Omit<ManagerRecord, 'id'>) });
-      }
+      const resolved = await resolveManagerInfo(currentAgent.managerId, currentAgent.brandId);
+      setManager(resolved);
     } catch (error) {
       console.error('Error loading manager:', error);
+      setManager(null);
     } finally {
       setLoading(false);
     }
-  }, [currentAgent?.managerId]);
+  }, [agentLoading, currentAgent?.brandId, currentAgent?.managerId]);
 
   useEffect(() => {
     void loadManagerInfo();

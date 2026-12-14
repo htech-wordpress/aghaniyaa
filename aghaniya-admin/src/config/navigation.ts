@@ -1,18 +1,18 @@
 import {
   Briefcase,
-  Building,
+  Building2,
   Database,
   FileSearch,
   Home,
+  Layers,
   Mail,
   MessageCircle,
   Settings,
-  Shield,
-  TrendingUp,
+  Settings2,
   Upload,
   User,
   Users,
-  Zap,
+  Webhook,
   type LucideIcon,
 } from 'lucide-react';
 import { ADMIN_MODULES } from './modules';
@@ -34,21 +34,22 @@ export const ROUTE_TITLES: Record<string, { title: string; group?: string }> = {
   '/dashboard': { title: 'Dashboard', group: 'Overview' },
   '/performance-dashboard': { title: 'Performance Dashboard', group: 'Analytics' },
   '/team-dashboard': { title: 'Team Dashboard', group: 'Overview' },
-  '/leads/website': { title: 'Website Leads', group: 'Leads' },
-  '/leads/manual': { title: 'Manual Leads', group: 'Leads' },
-  '/leads/contacts': { title: 'Contact Inquiries', group: 'Leads' },
+  '/leads/website': { title: 'Website Leads & Inquiries', group: 'Leads' },
+  '/leads/manual': { title: 'Leads', group: 'Leads' },
   '/leads/careers': { title: 'Job Applications', group: 'Leads' },
-  '/my-leads': { title: 'Self Leads', group: 'Leads' },
+  '/my-leads': { title: 'Leads', group: 'Workspace' },
   '/export': { title: 'Export Leads', group: 'Leads' },
   '/import': { title: 'Import Leads', group: 'Leads' },
   '/agents': { title: 'Agent Management', group: 'Organization' },
+  '/brands': { title: 'Brand Management', group: 'Administration' },
   '/users': { title: 'Admin Users', group: 'Organization' },
-  '/branches': { title: 'Branch Management', group: 'Organization' },
   '/contact-manager': { title: 'Contact Manager', group: 'Team' },
   '/user-profile': { title: 'User Profile', group: 'Account' },
   '/superadmin': { title: 'SuperAdmin Settings', group: 'Configuration' },
-  '/site-stats': { title: 'Site Statistics', group: 'Configuration' },
-  '/loans': { title: 'Loan Products', group: 'Configuration' },
+  '/superadmin/system': { title: 'System Settings', group: 'Configuration' },
+  '/superadmin/webhooks': { title: 'Webhooks', group: 'Configuration' },
+  '/superadmin/email': { title: 'Email Settings', group: 'Configuration' },
+  '/superadmin/company': { title: 'Company Settings', group: 'Configuration' },
   '/settings': { title: 'Admin Settings', group: 'Configuration' },
 };
 
@@ -63,35 +64,22 @@ export function getNavigationGroups(params: {
     return [
       {
         label: 'Overview',
-        items: [
-          { id: 'dashboard', label: 'Dashboard', path: '/dashboard', icon: Home },
-          { id: 'performance', label: 'Performance', path: '/performance-dashboard', icon: TrendingUp },
-        ],
+        items: [{ id: 'dashboard', label: 'Dashboard', path: '/dashboard', icon: Home }],
       },
       {
         label: 'Administration',
         items: [
-          { id: 'superadmin', label: 'SuperAdmin Settings', path: '/superadmin', icon: Shield },
+          { id: 'brands', label: 'Brands', path: '/brands', icon: Layers },
           { id: 'users', label: 'Admin Users', path: '/users', icon: Settings },
-          { id: 'agents', label: 'Agents', path: '/agents', icon: Users },
-          { id: 'branches', label: 'Branches', path: '/branches', icon: Building },
         ],
       },
       {
-        label: 'Website & Products',
+        label: 'Configuration',
         items: [
-          { id: 'site-stats', label: 'Site Statistics', path: '/site-stats', icon: Zap },
-          { id: 'loans', label: 'Loan Products', path: '/loans', icon: Briefcase },
-        ],
-      },
-      {
-        label: 'Leads',
-        items: [
-          { id: 'leads_website', label: 'Website Leads', path: '/leads/website', icon: FileSearch },
-          { id: 'leads_manual', label: 'Manual Leads', path: '/leads/manual', icon: Database },
-          { id: 'import', label: 'Import & Assign', path: '/import', icon: Upload },
-          { id: 'leads_contacts', label: 'Contact Inquiries', path: '/leads/contacts', icon: Mail },
-          { id: 'leads_careers', label: 'Job Applications', path: '/leads/careers', icon: Briefcase },
+          { id: 'superadmin-system', label: 'System', path: '/superadmin/system', icon: Settings2 },
+          { id: 'superadmin-webhooks', label: 'Webhooks', path: '/superadmin/webhooks', icon: Webhook },
+          { id: 'superadmin-email', label: 'Email', path: '/superadmin/email', icon: Mail },
+          { id: 'superadmin-company', label: 'Company', path: '/superadmin/company', icon: Building2 },
         ],
       },
     ];
@@ -103,7 +91,7 @@ export function getNavigationGroups(params: {
         label: 'Workspace',
         items: [
           { id: 'dashboard', label: 'Dashboard', path: '/dashboard', icon: Home },
-          { id: 'my_leads', label: 'Self Leads', path: '/my-leads', icon: Database },
+          { id: 'my_leads', label: 'Leads', path: '/my-leads', icon: Database },
         ],
       },
       {
@@ -128,10 +116,9 @@ export function getNavigationGroups(params: {
       {
         label: 'Leads',
         items: [
-          { id: 'leads_manual', label: 'Manual Leads', path: '/leads/manual', icon: Database },
+          { id: 'leads_manual', label: 'Leads', path: '/leads/manual', icon: Database },
           { id: 'import', label: 'Import & Assign', path: '/import', icon: Upload },
-          { id: 'leads_website', label: 'Website Leads', path: '/leads/website', icon: FileSearch },
-          { id: 'leads_contacts', label: 'Contact Inquiries', path: '/leads/contacts', icon: Mail },
+          { id: 'leads_website', label: 'Website Leads & Inquiries', path: '/leads/website', icon: FileSearch },
           { id: 'leads_careers', label: 'Job Applications', path: '/leads/careers', icon: Briefcase },
         ],
       },
@@ -145,17 +132,26 @@ export function getNavigationGroups(params: {
     ];
   }
 
-  // Dynamic Menu for Admins based on assigned modules
+  // Dynamic Menu for Brand Admins based on assigned permissions
   const permitted = ADMIN_MODULES.filter(
-    (module) => accessibleModules.includes(module.id) || accessibleModules.includes('*')
-  ).map((module) => ({
-    id: module.id,
-    label: module.label,
-    path: module.path,
-    icon: module.icon,
-  }));
+    (module) => module.id !== 'superadmin' && accessibleModules.includes(module.id)
+  );
 
-  return permitted.length > 0
-    ? [{ label: 'Workspace', items: permitted }]
-    : [];
+  if (permitted.length === 0) return [];
+
+  const leadIds = new Set(['leads_website', 'leads_manual', 'leads_import', 'leads_careers']);
+
+  const generalItems = permitted
+    .filter((m) => !leadIds.has(m.id))
+    .map((m) => ({ id: m.id, label: m.label, path: m.path, icon: m.icon }));
+
+  const leadItems = permitted
+    .filter((m) => leadIds.has(m.id))
+    .map((m) => ({ id: m.id, label: m.label, path: m.path, icon: m.icon }));
+
+  const groups: NavGroup[] = [];
+  if (generalItems.length > 0) groups.push({ label: 'Workspace', items: generalItems });
+  if (leadItems.length > 0) groups.push({ label: 'Leads', items: leadItems });
+
+  return groups;
 }

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { getAuth } from 'firebase/auth';
-import { FileText, Plus, Trash2 } from 'lucide-react';
+import { Bell, FileText, MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
 import {
+  Badge,
   Button,
   Drawer,
   DrawerContent,
@@ -25,16 +26,28 @@ import {
   FormSection,
   StatusBadge,
 } from '@/components/shared';
+import { useAgent } from '@/hooks/useAgent';
 import { useToast } from '@/hooks/useToast';
 import {
   addDocumentToLeadAsync,
   assignLeadsToAgentAsync,
+  getLeadOriginMeta,
   uploadLeadDocument,
   type AgentAssignmentTarget,
 } from '@/lib/leads';
-import type { ExistingLoanItem, Lead } from '@/lib/storage';
+import { createNotificationAsync, resolveLeadRecipientAgent } from '@/lib/notifications';
+import type {
+  ExistingLoanItem,
+  Lead,
+  LeadComment,
+  LeadCommentType,
+  LeadDocument,
+  PipelineEntry,
+} from '@/lib/storage';
 
 export { StatusBadge };
+
+type LeadDialogTab = 'update' | 'comments' | 'pipeline' | 'details' | 'documents' | 'edit';
 
 interface LeadDetailsDialogProps {
   lead: Lead;
@@ -42,7 +55,35 @@ interface LeadDetailsDialogProps {
   onClose: () => void;
   onUpdate: (lead: Lead) => void | Promise<void>;
   hideDetailsTab?: boolean;
+  defaultTab?: LeadDialogTab;
 }
+
+const COMMENT_TYPE_META: Record<
+  LeadCommentType,
+  { label: string; shortLabel: string; badgeVariant: 'warning' | 'info' | 'neutral' }
+> = {
+  follow_up: {
+    label: 'Follow-Up Required',
+    shortLabel: 'Follow-Up',
+    badgeVariant: 'warning',
+  },
+  update_details: {
+    label: 'Update Lead Details',
+    shortLabel: 'Update Details',
+    badgeVariant: 'info',
+  },
+  general: {
+    label: 'General Note',
+    shortLabel: 'Note',
+    badgeVariant: 'neutral',
+  },
+};
+
+const QUICK_COMMENT_SUGGESTIONS: Array<{ type: LeadCommentType; text: string }> = [
+  { type: 'follow_up', text: 'Please follow up with the customer today and update call status.' },
+  { type: 'update_details', text: 'Please update complete KYC, income, and loan amount details.' },
+  { type: 'update_details', text: 'Verify customer phone number and upload required documents.' },
+];
 
 function parseExistingLoans(val: unknown): ExistingLoanItem[] {
   if (Array.isArray(val)) return val as ExistingLoanItem[];
@@ -66,14 +107,33 @@ function formatAmount(l: Lead): string {
   return '-';
 }
 
+const EMPTY_AGENTS: Array<AgentAssignmentTarget & { role?: string; status?: string }> = [];
+
+function toArraySafe<T>(val: unknown): T[] {
+  if (Array.isArray(val)) return val as T[];
+  if (val && typeof val === 'object') return Object.values(val) as T[];
+  return [];
+}
+
+function isSameRecipient(
+  a: { id: string; name: string; agentId?: string } | null,
+  b: { id: string; name: string; agentId?: string } | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.id === b.id && a.name === b.name && a.agentId === b.agentId;
+}
+
 export const LeadDetailsDialog = ({
   lead,
-  agents = [],
+  agents = EMPTY_AGENTS,
   onClose,
   onUpdate,
   hideDetailsTab = false,
+  defaultTab = 'update',
 }: LeadDetailsDialogProps) => {
   const toast = useToast();
+  const { currentAgent, isSuperAdmin, isAdmin, isManager } = useAgent();
   const [currentStatus, setCurrentStatus] = useState(lead.data?.status || 'New');
   const [selectedAssigneeId, setSelectedAssigneeId] = useState(
     lead.assignedTo || lead.data?.assignedTo || ''
@@ -81,7 +141,16 @@ export const LeadDetailsDialog = ({
   const [assigning, setAssigning] = useState(false);
   const [comment, setComment] = useState('');
   const [commentError, setCommentError] = useState('');
-  const [activeTab, setActiveTab] = useState('update');
+  const [followUpText, setFollowUpText] = useState('');
+  const [followUpError, setFollowUpError] = useState('');
+  const [followUpType, setFollowUpType] = useState<LeadCommentType>('follow_up');
+  const [postingComment, setPostingComment] = useState(false);
+  const [resolvedRecipient, setResolvedRecipient] = useState<{
+    id: string;
+    name: string;
+    agentId?: string;
+  } | null>(null);
+  const [activeTab, setActiveTab] = useState<string>(defaultTab);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
 
@@ -117,13 +186,74 @@ export const LeadDetailsDialog = ({
     setSelectedAssigneeId(lead.assignedTo || lead.data?.assignedTo || '');
   }, [lead]);
 
+  useEffect(() => {
+    setActiveTab(defaultTab);
+    setComment('');
+    setCommentError('');
+    setFollowUpText('');
+    setFollowUpError('');
+  }, [defaultTab, lead.id]);
+
+  const directAssignedId = lead.assignedTo || lead.data?.assignedTo || '';
+  const directAssignedAgentId = lead.assignedToAgentId || lead.data?.assignedToAgentId || '';
+  const directAssignedName = lead.data?.assignedToName || lead.data?.assignedToEmail || '';
+  const leadBrandScope = lead.brandId || lead.data?.brandId || '';
+
+  useEffect(() => {
+    let active = true;
+    const matchedLocal = directAssignedId ? agents.find((a) => a.id === directAssignedId) : undefined;
+    if (matchedLocal) {
+      const next = {
+        id: matchedLocal.id,
+        name: matchedLocal.name,
+        agentId: matchedLocal.agentId,
+      };
+      setResolvedRecipient((prev) => (isSameRecipient(prev, next) ? prev : next));
+      return;
+    }
+
+    if (directAssignedId) {
+      const next = {
+        id: directAssignedId,
+        name: String(directAssignedName || 'Assigned Agent'),
+        agentId: directAssignedAgentId ? String(directAssignedAgentId) : undefined,
+      };
+      setResolvedRecipient((prev) => (isSameRecipient(prev, next) ? prev : next));
+      return;
+    }
+
+    if (!directAssignedAgentId) {
+      setResolvedRecipient((prev) => (prev === null ? prev : null));
+      return;
+    }
+
+    void resolveLeadRecipientAgent(lead).then((target) => {
+      if (!active) return;
+      setResolvedRecipient((prev) => (isSameRecipient(prev, target) ? prev : target));
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    agents,
+    directAssignedAgentId,
+    directAssignedId,
+    directAssignedName,
+    lead,
+    leadBrandScope,
+  ]);
+
   const handleAssignmentChange = async () => {
     setAssigning(true);
     try {
       const target = selectedAssigneeId
         ? agents.find((a) => a.id === selectedAssigneeId) || null
         : null;
-      await assignLeadsToAgentAsync([lead.id], target);
+      await assignLeadsToAgentAsync([lead.id], target, {
+        role: isManager ? 'manager' : isSuperAdmin ? 'superadmin' : 'admin',
+        name: senderDisplayName,
+        email: currentAgent?.email || getAuth().currentUser?.email || undefined,
+      });
       toast.success(
         target ? `Lead assigned to ${target.name}` : 'Lead moved to unassigned pool'
       );
@@ -136,6 +266,58 @@ export const LeadDetailsDialog = ({
 
   const leadName = lead.data?.fullName || lead.data?.name || 'N/A';
   const leadSource = lead.data?.source || 'Website Leads';
+  const canTriggerAgentNotification = isSuperAdmin || isAdmin || isManager;
+  const senderDisplayName =
+    currentAgent?.name || getAuth().currentUser?.displayName || getAuth().currentUser?.email || 'Manager';
+  const senderRoleLabel = isSuperAdmin ? 'SuperAdmin' : currentAgent?.role || 'Admin';
+  const leadComments = toArraySafe<LeadComment>(lead.data?.comments);
+  const leadPipeline = toArraySafe<PipelineEntry>(lead.data?.pipeline);
+  const leadDocuments = toArraySafe<LeadDocument>(lead.data?.documents);
+
+  const notifyAssignedAgent = async (params: {
+    commentType: LeadCommentType;
+    message: string;
+    targetLead?: Lead;
+  }) => {
+    const recipient =
+      selectedAssigneeId && agents.length > 0
+        ? agents.find((a) => a.id === selectedAssigneeId) || resolvedRecipient
+        : resolvedRecipient;
+
+    if (!recipient?.id) return null;
+    if (currentAgent?.id && recipient.id === currentAgent.id) return null;
+
+    const notifType =
+      params.commentType === 'follow_up'
+        ? 'follow_up'
+        : params.commentType === 'update_details'
+          ? 'update_request'
+          : 'lead_comment';
+
+    const titlePrefix =
+      params.commentType === 'follow_up'
+        ? 'Follow-Up Required'
+        : params.commentType === 'update_details'
+          ? 'Lead Update Requested'
+          : 'New Manager Comment';
+
+    await createNotificationAsync({
+      recipientId: recipient.id,
+      brandId: (params.targetLead || lead).brandId || (params.targetLead || lead).data?.brandId,
+      type: notifType,
+      commentType: params.commentType,
+      title: `${titlePrefix}: ${leadName}`,
+      message: params.message,
+      leadId: lead.id,
+      leadName: String(leadName),
+      senderId: currentAgent?.id || getAuth().currentUser?.uid,
+      senderName: senderDisplayName,
+      senderRole: senderRoleLabel,
+      senderEmail: currentAgent?.email || getAuth().currentUser?.email || undefined,
+    });
+
+    return recipient;
+  };
 
   const handleStatusUpdate = async () => {
     if (!comment.trim()) {
@@ -146,6 +328,7 @@ export const LeadDetailsDialog = ({
     setSubmitting(true);
     try {
       const currentUser = getAuth().currentUser?.email || 'Unknown User';
+      const trimmedComment = comment.trim();
       const updated: Lead = {
         ...lead,
         data: {
@@ -158,16 +341,106 @@ export const LeadDetailsDialog = ({
             {
               status: currentStatus,
               date: new Date().toISOString(),
-              comment: comment.trim(),
+              comment: trimmedComment,
               updatedBy: currentUser,
             },
           ],
         },
       };
       await onUpdate(updated);
+      if (canTriggerAgentNotification) {
+        const notified = await notifyAssignedAgent({
+          commentType: 'general',
+          message: `[Status: ${currentStatus}] ${trimmedComment}`,
+          targetLead: updated,
+        });
+        if (notified) {
+          toast.info(`Notification sent to ${notified.name}`);
+        }
+      }
       setComment('');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handlePostFollowUpComment = async () => {
+    const trimmed = followUpText.trim();
+    if (!trimmed) {
+      setFollowUpError('Please enter a comment or follow-up instruction.');
+      return;
+    }
+
+    setFollowUpError('');
+    setPostingComment(true);
+    try {
+      const now = new Date().toISOString();
+      const currentUserEmail = currentAgent?.email || getAuth().currentUser?.email || 'Unknown User';
+      const recipientForBadge =
+        resolvedRecipient && (!currentAgent?.id || resolvedRecipient.id !== currentAgent.id)
+          ? resolvedRecipient
+          : null;
+
+      const newComment: LeadComment = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        commentType: followUpType,
+        message: trimmed,
+        createdAt: now,
+        authorId: currentAgent?.id || getAuth().currentUser?.uid,
+        authorName: senderDisplayName,
+        authorRole: senderRoleLabel,
+        authorEmail: currentUserEmail,
+        ...(recipientForBadge && canTriggerAgentNotification
+          ? {
+              notifiedAgentId: recipientForBadge.id,
+              notifiedAgentName: recipientForBadge.name,
+            }
+          : {}),
+      };
+
+      const commentTag = COMMENT_TYPE_META[followUpType].shortLabel;
+      const updated: Lead = {
+        ...lead,
+        data: {
+          ...lead.data,
+          updatedBy: currentUserEmail,
+          lastUpdated: now,
+          comments: [...leadComments, newComment],
+          pipeline: [
+            ...(lead.data?.pipeline || []),
+            {
+              status: lead.data?.status || 'New',
+              date: now,
+              comment: `[${commentTag}] ${trimmed}`,
+              updatedBy: currentUserEmail,
+            },
+          ],
+        },
+      };
+
+      await onUpdate(updated);
+
+      if (canTriggerAgentNotification) {
+        const notified = await notifyAssignedAgent({
+          commentType: followUpType,
+          message: trimmed,
+          targetLead: updated,
+        });
+        if (notified) {
+          toast.success(`Comment added & notification sent to ${notified.name}`);
+        } else {
+          toast.success('Comment added to lead');
+        }
+      } else {
+        toast.success('Comment added to lead');
+      }
+
+      setFollowUpText('');
+    } catch (err) {
+      console.error('Failed to post lead comment:', err);
+      toast.error('Failed to post comment');
+    } finally {
+      setPostingComment(false);
     }
   };
 
@@ -249,6 +522,10 @@ export const LeadDetailsDialog = ({
           <div className="flex items-center gap-2.5 flex-wrap">
             <DrawerTitle>{leadName}</DrawerTitle>
             <StatusBadge status={lead.data?.status || 'New'} />
+            {(() => {
+              const origin = getLeadOriginMeta(lead, currentAgent ?? undefined);
+              return <Badge variant={origin.badgeVariant}>{origin.label}</Badge>;
+            })()}
           </div>
           <DrawerDescription>
             {lead.data?.loanType || lead.category} • {leadSource} • Created{' '}
@@ -289,12 +566,15 @@ export const LeadDetailsDialog = ({
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsList className="w-full justify-start overflow-x-auto h-auto flex-wrap sm:flex-nowrap">
               <TabsTrigger value="update">Update Status</TabsTrigger>
+              <TabsTrigger value="comments">
+                Comments ({leadComments.length})
+              </TabsTrigger>
               <TabsTrigger value="pipeline">
-                Pipeline ({lead.data?.pipeline?.length || 0})
+                Pipeline ({leadPipeline.length})
               </TabsTrigger>
               {!hideDetailsTab && <TabsTrigger value="details">Details</TabsTrigger>}
               <TabsTrigger value="documents">
-                Documents ({lead.data?.documents?.length || 0})
+                Documents ({leadDocuments.length})
               </TabsTrigger>
               <TabsTrigger value="edit">Edit</TabsTrigger>
             </TabsList>
@@ -382,15 +662,173 @@ export const LeadDetailsDialog = ({
               </FormActions>
             </TabsContent>
 
+            <TabsContent value="comments" className="pt-4 space-y-5">
+              <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-4">
+                <div className="space-y-2">
+                  <span className="text-xs font-medium text-foreground block">
+                    Comment Category
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(Object.entries(COMMENT_TYPE_META) as Array<
+                      [LeadCommentType, (typeof COMMENT_TYPE_META)[LeadCommentType]]
+                    >).map(([key, meta]) => {
+                      const active = followUpType === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setFollowUpType(key)}
+                          className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                            active
+                              ? 'bg-primary text-primary-foreground'
+                              : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
+                          }`}
+                        >
+                          {meta.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-muted-foreground block">
+                    Quick templates:
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_COMMENT_SUGGESTIONS.map((item) => (
+                      <button
+                        key={item.text}
+                        type="button"
+                        onClick={() => {
+                          setFollowUpType(item.type);
+                          setFollowUpText(item.text);
+                          if (followUpError) setFollowUpError('');
+                        }}
+                        className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+                      >
+                        {item.text}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <FormField
+                  label="Follow-Up / Instruction Comment"
+                  htmlFor="lead-followup-comment"
+                  required
+                  error={followUpError}
+                >
+                  <Textarea
+                    id="lead-followup-comment"
+                    value={followUpText}
+                    onChange={(e) => {
+                      setFollowUpText(e.target.value);
+                      if (followUpError) setFollowUpError('');
+                    }}
+                    error={Boolean(followUpError)}
+                    rows={3}
+                    placeholder="Ask the agent to follow up, update customer KYC/income details, or clarify requirements..."
+                  />
+                </FormField>
+
+                {canTriggerAgentNotification && (
+                  <div className="flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs">
+                    <Bell className="h-3.5 w-3.5 text-primary shrink-0" />
+                    {resolvedRecipient &&
+                    (!currentAgent?.id || resolvedRecipient.id !== currentAgent.id) ? (
+                      <span className="text-foreground">
+                        Real-time notification will be sent to{' '}
+                        <strong>{resolvedRecipient.name}</strong>
+                        {resolvedRecipient.agentId ? ` (${resolvedRecipient.agentId})` : ''}.
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        Assign an agent to this lead to trigger an agent notification.
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    loading={postingComment}
+                    onClick={() => void handlePostFollowUpComment()}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {canTriggerAgentNotification &&
+                    resolvedRecipient &&
+                    (!currentAgent?.id || resolvedRecipient.id !== currentAgent.id)
+                      ? 'Post & Notify Agent'
+                      : 'Post Comment'}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  Comment History ({leadComments.length})
+                </h4>
+                {leadComments.length === 0 ? (
+                  <EmptyState
+                    title="No comments yet"
+                    description="Manager and admin follow-up instructions will appear here chronologically."
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {leadComments
+                      .slice()
+                      .reverse()
+                      .map((entry) => {
+                        const meta = COMMENT_TYPE_META[entry.commentType] || COMMENT_TYPE_META.general;
+                        return (
+                          <div
+                            key={entry.id}
+                            className="rounded-lg border border-border bg-card p-3.5 space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge variant={meta.badgeVariant}>{meta.shortLabel}</Badge>
+                                <span className="text-xs font-semibold text-foreground">
+                                  {entry.authorName}
+                                </span>
+                                {entry.authorRole && (
+                                  <Badge variant="outline" className="text-[10px] capitalize">
+                                    {entry.authorRole}
+                                  </Badge>
+                                )}
+                              </div>
+                              <span className="text-xs text-muted-foreground">
+                                {new Date(entry.createdAt).toLocaleString()}
+                              </span>
+                            </div>
+                            <p className="text-sm text-foreground whitespace-pre-wrap">{entry.message}</p>
+                            {entry.notifiedAgentName && (
+                              <p className="inline-flex items-center gap-1 text-[11px] text-primary">
+                                <Bell className="h-3 w-3" />
+                                Notified {entry.notifiedAgentName}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+
             <TabsContent value="pipeline" className="pt-4">
-              {(lead.data?.pipeline || []).length === 0 ? (
+              {leadPipeline.length === 0 ? (
                 <EmptyState
                   title="No pipeline history"
                   description="Status changes and comments will appear here chronologically."
                 />
               ) : (
                 <div className="space-y-4 border-l-2 border-border ml-2 pl-4">
-                  {(lead.data?.pipeline || []).map((item, idx) => (
+                  {leadPipeline.map((item, idx) => (
                     <div key={idx} className="relative rounded-md border border-border bg-muted/20 p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                         <StatusBadge status={item.status} />
@@ -530,14 +968,14 @@ export const LeadDetailsDialog = ({
                 onFileSelect={(file) => void handleDocumentUpload(file)}
               />
 
-              {!lead.data?.documents || lead.data.documents.length === 0 ? (
+              {leadDocuments.length === 0 ? (
                 <EmptyState
                   title="No documents uploaded"
                   description="Upload KYC, income proof, or bank statements above."
                 />
               ) : (
                 <div className="space-y-2">
-                  {lead.data.documents.map((doc, idx) => (
+                  {leadDocuments.map((doc, idx) => (
                     <div
                       key={doc.id || idx}
                       className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/20 p-3"

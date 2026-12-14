@@ -9,6 +9,8 @@ import { ImportSummaryBanner } from '@/components/admin/import/ImportSummaryBann
 import { ImportUploadStep } from '@/components/admin/import/ImportUploadStep';
 import { FormActions, MetricCard, PageContainer, PageHeader } from '@/components/shared';
 import { Button, Card, CardContent, Progress } from '@/components/ui';
+import { useAgent } from '@/hooks/useAgent';
+import { useBrand } from '@/hooks/useBrand';
 import { useToast } from '@/hooks/useToast';
 import { getDatabaseInstance } from '@/lib/firebase';
 import {
@@ -28,6 +30,7 @@ import type { LeadCategory } from '@/lib/storage';
 
 interface RawAgentNode {
   agentId?: string;
+  brandId?: string;
   name?: string;
   email?: string;
   role?: 'admin' | 'manager' | 'agent';
@@ -44,6 +47,10 @@ interface RawLeadOwnerNode {
 
 export function AdminImportLeads() {
   const navigate = useNavigate();
+  const { currentAgent, isManager, isSuperAdmin } = useAgent();
+  const { activeBrand } = useBrand();
+  const scopedBrandId = activeBrand?.id || currentAgent?.brandId || '';
+  const scopedBrandName = activeBrand?.name || currentAgent?.brandName || '';
   const toast = useToast();
 
   const [agents, setAgents] = useState<AgentOption[]>([]);
@@ -57,7 +64,7 @@ export function AdminImportLeads() {
   const [defaultCategory, setDefaultCategory] = useState<LeadCategory>('contact');
   const [defaultSource, setDefaultSource] = useState<string>('Manual Import');
 
-  const [strategy, setStrategy] = useState<AssignmentStrategy>('round-robin');
+  const [strategy, setStrategy] = useState<AssignmentStrategy>('unassigned');
   const [singleAgentId, setSingleAgentId] = useState<string>('');
   const [roundRobinAgentIds, setRoundRobinAgentIds] = useState<string[]>([]);
   const [columnFallbackAgentId, setColumnFallbackAgentId] = useState<string>('');
@@ -100,6 +107,9 @@ export function AdminImportLeads() {
       if (agentsSnap.exists()) {
         agentsSnap.forEach((childSnap) => {
           const d = childSnap.val() as RawAgentNode;
+          if (scopedBrandId && d.brandId !== scopedBrandId) {
+            return;
+          }
           loaded.push({
             id: childSnap.key!,
             agentId: d.agentId || '',
@@ -126,7 +136,7 @@ export function AdminImportLeads() {
     } finally {
       setLoadingAgents(false);
     }
-  }, [toast]);
+  }, [scopedBrandId, toast]);
 
   useEffect(() => {
     void loadAgentsAndWorkload();
@@ -145,8 +155,8 @@ export function AdminImportLeads() {
       setParsedFile(parsed);
       setMapping(detected);
 
-      // Automatically switch to column strategy if file includes an assigned agent column with values
-      if (detected.assignedAgent !== undefined) {
+      // Automatically switch to column strategy if file includes an assigned agent column with values and agents exist
+      if (detected.assignedAgent !== undefined && agents.length > 0) {
         const colIdx = detected.assignedAgent;
         const hasAgentValues = parsed.rows.some((r) => Boolean((r[colIdx] || '').trim()));
         if (hasAgentValues) {
@@ -291,6 +301,12 @@ export function AdminImportLeads() {
       const result = await executeBatchImportWithAssignment({
         rows: finalPreparedRows,
         agents,
+        brandContext: scopedBrandId ? { brandId: scopedBrandId, brandName: scopedBrandName } : undefined,
+        assigner: {
+          role: isManager ? 'manager' : isSuperAdmin ? 'superadmin' : 'admin',
+          name: currentAgent?.name,
+          email: currentAgent?.email,
+        },
         skipInvalid: true,
         onProgress: (processed, total) => setProgress({ processed, total }),
       });
@@ -319,7 +335,7 @@ export function AdminImportLeads() {
       <PageContainer>
         <PageHeader
           title="Import & Assign Leads"
-          subtitle="Upload CSV or Excel lead sheets, map columns, validate records, and route leads directly to agents."
+          subtitle="Upload CSV or Excel lead sheets, map columns, validate records, and optionally assign leads to agents."
           breadcrumbs={[
             { label: 'Leads', to: '/leads/manual' },
             { label: 'Import & Assign Leads' },

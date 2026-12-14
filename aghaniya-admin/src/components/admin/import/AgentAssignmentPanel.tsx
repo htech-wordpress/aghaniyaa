@@ -44,6 +44,12 @@ const STRATEGIES: Array<{
   icon: typeof RefreshCw;
 }> = [
   {
+    id: 'unassigned',
+    title: 'No Assignment (Optional)',
+    description: 'Import leads directly into the unassigned pool and assign anytime later.',
+    icon: Inbox,
+  },
+  {
     id: 'round-robin',
     title: 'Round-Robin Distribution',
     description: 'Auto-split valid leads evenly across selected active agents.',
@@ -66,12 +72,6 @@ const STRATEGIES: Array<{
     title: 'Manual / Bulk Table Pick',
     description: 'Select rows or edit assignees individually in the table below.',
     icon: MousePointerClick,
-  },
-  {
-    id: 'unassigned',
-    title: 'Unassigned Pool',
-    description: 'Import without assigning now; assign later from Leads tables.',
-    icon: Inbox,
   },
 ];
 
@@ -128,9 +128,9 @@ export function AgentAssignmentPanel({
       <CardHeader className="border-b border-border pb-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="text-base">2. Agent Assignment Strategy</CardTitle>
+            <CardTitle className="text-base">2. Agent Assignment (Optional)</CardTitle>
             <CardDescription>
-              Choose how imported leads are routed to your team. Assigned leads appear immediately in each agent&apos;s workspace and performance metrics.
+              Assignment is optional. Keep leads unassigned or choose a distribution strategy to route them immediately to agents.
             </CardDescription>
           </div>
           <Badge variant="neutral" className="self-start sm:self-auto">

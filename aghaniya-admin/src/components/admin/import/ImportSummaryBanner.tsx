@@ -38,7 +38,7 @@ export function ImportSummaryBanner({ result, onReset }: ImportSummaryBannerProp
             <Button size="sm" asChild>
               <Link to="/leads/manual">
                 <Users className="h-4 w-4" />
-                View Manual Leads
+                View Leads
               </Link>
             </Button>
             <Button size="sm" variant="secondary" asChild>

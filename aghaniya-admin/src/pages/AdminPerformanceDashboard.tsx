@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import {
+  AccessDeniedState,
   DataTable,
   ErrorState,
   FilterBar,
@@ -26,6 +27,7 @@ import {
   TableRow,
 } from '@/components/ui';
 import { useAgent } from '@/hooks/useAgent';
+import { useBrand } from '@/hooks/useBrand';
 import { getDatabaseInstance } from '@/lib/firebase';
 import {
   computeLeadStats,
@@ -49,7 +51,11 @@ interface AgentPerformance {
 export function AdminPerformanceDashboard() {
   const navigate = useNavigate();
   const { currentAgent } = useAgent();
+  const { activeBrand } = useBrand();
+  const scopedBrandId = activeBrand?.id || currentAgent?.brandId || '';
+  const scopedBrandName = activeBrand?.name || currentAgent?.brandName || '';
   const [agentPerformances, setAgentPerformances] = useState<AgentPerformance[]>([]);
+  const [unassignedLeadsCount, setUnassignedLeadsCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,6 +63,12 @@ export function AdminPerformanceDashboard() {
   const [statusFilter, setStatusFilter] = useState<string>('active');
 
   const loadAllAgentsPerformance = useCallback(async () => {
+    if (!scopedBrandId) {
+      setAgentPerformances([]);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError(null);
     const db = getDatabaseInstance();
@@ -79,9 +91,11 @@ export function AdminPerformanceDashboard() {
       agentsSnap.forEach((childSnap) => {
         const data = childSnap.val() as Omit<AgentPerformanceRecord, 'id'>;
         const record: AgentPerformanceRecord = { id: childSnap.key!, ...data };
-        allAgents.push(record);
+        if (record.brandId === scopedBrandId) {
+          allAgents.push(record);
+          if (data.agentId) agentByCustomId.set(data.agentId, childSnap.key!);
+        }
         nameMap.set(childSnap.key!, data.name);
-        if (data.agentId) agentByCustomId.set(data.agentId, childSnap.key!);
       });
 
       adminsSnap.forEach((childSnap) => {
@@ -101,9 +115,14 @@ export function AdminPerformanceDashboard() {
         leadsByAgent.set(agent.id, []);
       });
 
+      let unassignedCount = 0;
       leadsSnap.forEach((childSnap) => {
         const raw = childSnap.val() as RawRTDBLead;
         const normalized = normalizeLeadRecord(childSnap.key!, raw);
+        const leadBrandId = normalized.brandId || normalized.data?.brandId;
+        if (leadBrandId !== scopedBrandId) {
+          return;
+        }
         const targetId =
           normalized.assignedTo && leadsByAgent.has(normalized.assignedTo)
             ? normalized.assignedTo
@@ -113,8 +132,11 @@ export function AdminPerformanceDashboard() {
 
         if (targetId && leadsByAgent.has(targetId)) {
           leadsByAgent.get(targetId)!.push(normalized);
+        } else {
+          unassignedCount++;
         }
       });
+      setUnassignedLeadsCount(unassignedCount);
 
       setAgentPerformances(
         agentsWithManagers.map((agent) => {
@@ -132,7 +154,7 @@ export function AdminPerformanceDashboard() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [scopedBrandId]);
 
   useEffect(() => {
     void loadAllAgentsPerformance();
@@ -319,13 +341,31 @@ export function AdminPerformanceDashboard() {
     },
   ];
 
+  if (!scopedBrandId) {
+    return (
+      <AdminLayout>
+        <PageContainer>
+          <AccessDeniedState
+            title="Brand Assignment Required"
+            description="Performance Dashboard is strictly brand-specific. Ask your System SuperAdmin to assign your Admin User account to a brand."
+          />
+        </PageContainer>
+      </AdminLayout>
+    );
+  }
+
   return (
     <AdminLayout>
       <PageContainer>
         <PageHeader
-          title="Performance Dashboard"
-          subtitle="Monitor organization-wide agent performance, lead states, and individual workloads."
+          title={`${scopedBrandName || 'Brand'} Performance Dashboard`}
+          subtitle={`Monitor agent performance, lead conversion, and workloads strictly within ${scopedBrandName || 'your brand'}.`}
           breadcrumbs={[{ label: 'Analytics' }, { label: 'Performance Dashboard' }]}
+          badge={
+            unassignedLeadsCount > 0 ? (
+              <Badge variant="warning">{unassignedLeadsCount} unassigned brand leads</Badge>
+            ) : undefined
+          }
           secondaryActions={
             <Button variant="outline" size="sm" onClick={() => void loadAllAgentsPerformance()} loading={loading}>
               <RefreshCw className="h-4 w-4" />
@@ -406,7 +446,6 @@ export function AdminPerformanceDashboard() {
                       onChange={(e) => setRoleFilter(e.target.value)}
                     >
                       <option value="all">All Roles</option>
-                      {(currentAgent?.role === 'admin' || !currentAgent) && <option value="admin">Admin</option>}
                       <option value="manager">Manager</option>
                       <option value="agent">Agent</option>
                     </NativeSelect>

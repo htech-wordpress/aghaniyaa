@@ -19,6 +19,7 @@ import { CheckCircle, Clock, RefreshCw, TrendingUp, Users } from 'lucide-react';
 interface TeamMember {
   id: string;
   agentId: string;
+  brandId?: string;
   name: string;
   email: string;
   phone?: string;
@@ -67,59 +68,90 @@ export function ManagerTeamDashboard() {
 
       snapshot.forEach((childSnap) => {
         const data = childSnap.val() as Omit<TeamMember, 'id'>;
-        if (data.status === 'active') {
+        if (
+          data.status === 'active' &&
+          (!currentAgent.brandId || !data.brandId || data.brandId === currentAgent.brandId)
+        ) {
           teamMembers.push({ id: childSnap.key!, ...data });
         }
       });
 
-      const leadsRef = ref(db, 'leads');
+      const allLeadsSnap = await get(ref(db, 'leads'));
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
-      const allStats = await Promise.all(
-        teamMembers.map(async (member) => {
-          const memberLeadsQuery = query(leadsRef, orderByChild('assignedTo'), equalTo(member.id));
-          const leadsSnapshot = await get(memberLeadsQuery);
+      const statsByAgent = new Map<string, LeadStats>();
+      teamMembers.forEach((member) => {
+        statsByAgent.set(member.id, {
+          total: 0,
+          today: 0,
+          new: 0,
+          contacted: 0,
+          inProgress: 0,
+          approved: 0,
+          rejected: 0,
+        });
+      });
 
-          const stats: LeadStats = {
-            total: 0,
-            today: 0,
-            new: 0,
-            contacted: 0,
-            inProgress: 0,
-            approved: 0,
-            rejected: 0,
-          };
+      const agentByCustomId = new Map<string, string>();
+      teamMembers.forEach((m) => {
+        if (m.agentId) agentByCustomId.set(m.agentId, m.id);
+      });
 
-          leadsSnapshot.forEach((leadSnap) => {
-            const rawData = leadSnap.val() as {
-              createdAt?: string;
-              timestamp?: string;
+      if (allLeadsSnap.exists()) {
+        allLeadsSnap.forEach((leadSnap) => {
+          const rawData = leadSnap.val() as {
+            brandId?: string;
+            assignedTo?: string;
+            assignedToAgentId?: string;
+            createdAt?: string;
+            timestamp?: string;
+            status?: string;
+            data?: {
+              brandId?: string;
+              assignedTo?: string;
+              assignedToAgentId?: string;
               status?: string;
-              data?: { status?: string; timestamp?: string };
+              timestamp?: string;
             };
-            const leadDetails = rawData.data || rawData;
-            stats.total++;
+          };
+          const leadBrand = rawData.brandId || rawData.data?.brandId;
+          if (currentAgent.brandId && leadBrand && leadBrand !== currentAgent.brandId) {
+            return;
+          }
 
-            const createdAtStr = rawData.createdAt || rawData.timestamp || leadDetails.timestamp;
-            if (createdAtStr && new Date(createdAtStr) >= today) {
-              stats.today++;
-            }
+          const ownerId =
+            rawData.assignedTo ||
+            rawData.data?.assignedTo ||
+            (rawData.assignedToAgentId ? agentByCustomId.get(rawData.assignedToAgentId) : undefined);
 
-            const status = (leadDetails.status || 'new').toLowerCase();
-            if (status === 'new') stats.new++;
-            else if (status === 'contacted') stats.contacted++;
-            else if (['in-progress', 'in progress', 'proposal', 'negotiation', 'qualified'].includes(status)) {
-              stats.inProgress++;
-            } else if (status === 'approved') stats.approved++;
-            else if (status === 'rejected') stats.rejected++;
-          });
+          if (!ownerId || !statsByAgent.has(ownerId)) return;
 
-          return { agent: member, stats };
-        })
+          const stats = statsByAgent.get(ownerId)!;
+          const leadDetails = rawData.data || rawData;
+          stats.total++;
+
+          const createdAtStr = rawData.createdAt || rawData.timestamp || leadDetails.timestamp;
+          if (createdAtStr && new Date(createdAtStr) >= today) {
+            stats.today++;
+          }
+
+          const status = (leadDetails.status || 'new').toLowerCase();
+          if (status === 'new') stats.new++;
+          else if (status === 'contacted') stats.contacted++;
+          else if (['in-progress', 'in progress', 'proposal', 'negotiation', 'qualified'].includes(status)) {
+            stats.inProgress++;
+          } else if (status === 'approved') stats.approved++;
+          else if (status === 'rejected') stats.rejected++;
+        });
+      }
+
+      setTeamStats(
+        teamMembers.map((member) => ({
+          agent: member,
+          stats: statsByAgent.get(member.id)!,
+        }))
       );
-
-      setTeamStats(allStats);
     } catch (err) {
       console.error('Error loading team data:', err);
       setError('Failed to load team performance data.');
@@ -249,7 +281,7 @@ export function ManagerTeamDashboard() {
       <PageContainer>
         <PageHeader
           title="Team Dashboard"
-          subtitle="Monitor your team's performance and lead pipeline."
+          subtitle={`Monitor your team's performance and lead pipeline${currentAgent?.brandName ? ` (${currentAgent.brandName})` : ''}.`}
           breadcrumbs={[{ label: 'Overview' }, { label: 'Team Dashboard' }]}
           secondaryActions={
             <Button variant="outline" size="sm" onClick={() => void loadTeamData()} loading={loading}>

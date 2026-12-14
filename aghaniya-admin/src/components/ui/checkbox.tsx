@@ -20,7 +20,7 @@ const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
     }, [indeterminate]);
 
     return (
-      <span className={cn('relative inline-flex items-center justify-center', disabled && 'opacity-50')}>
+      <span className={cn('relative inline-flex h-4 w-4 shrink-0 items-center justify-center', disabled && 'opacity-50')}>
         <input
           ref={innerRef}
           type="checkbox"
@@ -30,17 +30,15 @@ const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
             onChange?.(e);
             onCheckedChange?.(e.target.checked);
           }}
-          className="peer sr-only"
+          className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
           {...props}
         />
         <span
           aria-hidden="true"
-          onClick={() => !disabled && innerRef.current?.click()}
           className={cn(
-            'flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-input bg-background shadow-xs transition-colors',
+            'pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border border-input bg-background shadow-xs transition-colors',
             'peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-1',
             (checked || indeterminate) && 'border-primary bg-primary text-primary-foreground',
-            disabled && 'cursor-not-allowed',
             className
           )}
         >
