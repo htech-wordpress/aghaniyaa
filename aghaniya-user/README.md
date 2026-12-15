@@ -111,7 +111,7 @@ src/
 
 ## Forms & Lead Data Model
 
-The user site submits leads (loan/contact/career inquiries) to Firestore using the same data model that the Admin app consumes. Keep the form fields aligned to ensure the `aghaniya-admin` can process them directly.
+The user site is a standalone corporate frontend that optionally links to hosted `pingzen-crm` form URLs via `VITE_*_HREF` links.
 
 ### Required Lead Fields (website forms)
 
@@ -180,7 +180,7 @@ Recommended hosts: Vercel, Netlify, Firebase Hosting.
 
 ## Development Notes
 
-- Keep lead field keys consistent with `aghaniya-admin`'s expected schema so leads are visible in the admin UI without mapping.
+- Configure `VITE_WEBSITE_LEAD_HREF`, `VITE_META_ADS_LEAD_HREF`, `VITE_CONTACT_HREF`, and `VITE_CAREERS_HREF` if linking out to hosted lead forms.
 - Use `src/lib/leads.ts` to centralize lead transformations and validation for client forms.
 - Use `src/components/ui` for buttons/inputs to maintain consistent styling.
 

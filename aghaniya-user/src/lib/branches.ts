@@ -1,5 +1,3 @@
-import { fetchWebhookData } from './webhooks';
-
 export interface Branch {
   id: string;
   name: string;
@@ -27,19 +25,6 @@ export const defaultBranches: Branch[] = [
 ];
 
 export const subscribeToBranches = (callback: (branches: Branch[]) => void) => {
-  let active = true;
-
   callback(defaultBranches);
-
-  void fetchWebhookData<Branch[]>('branches', defaultBranches).then((items) => {
-    if (!active || !Array.isArray(items)) return;
-    const activeBranches = items
-      .filter((b) => b && b.status === 'active')
-      .sort((a, b) => (a.city || '').localeCompare(b.city || '') || (a.name || '').localeCompare(b.name || ''));
-    callback(activeBranches.length > 0 ? activeBranches : defaultBranches);
-  });
-
-  return () => {
-    active = false;
-  };
+  return () => {};
 };

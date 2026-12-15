@@ -10,7 +10,9 @@
     "build:prod": "tsc -b && vite build --mode production && npm run postbuild",
     "postbuild": "node scripts/generate-404.js && node scripts/fix-assets-case.cjs && node scripts/generate-sitemap.cjs",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy:dev": "npm run build:dev && firebase deploy --project aghaniya --only hosting:user",
+    "deploy:prod": "npm run build:prod && firebase deploy --project aghaniya-enterprises-llp --only hosting:user"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",

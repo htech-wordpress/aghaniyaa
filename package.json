@@ -1,14 +1,20 @@
 {
-  "name": "aghaniya-monorepo",
+  "name": "aghaniya-workspace",
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "build:dev": "npm --prefix aghaniya-user run build:dev && npm --prefix aghaniya-admin run build:dev",
-    "build:prod": "npm --prefix aghaniya-user run build:prod && npm --prefix aghaniya-admin run build:prod",
-    "deploy:dev": "npm run build:dev && firebase deploy --project aghaniya",
-    "deploy:prod": "npm run build:prod && firebase deploy --project aghaniya-enterprises-llp",
-    "deploy:rules:dev": "firebase deploy --project aghaniya --only database,firestore",
-    "deploy:rules:prod": "firebase deploy --project aghaniya-enterprises-llp --only database,firestore"
+    "dev:admin": "npm --prefix pingzen-crm run dev",
+    "dev:user": "npm --prefix aghaniya-user run dev",
+    "build:admin:dev": "npm --prefix pingzen-crm run build:dev",
+    "build:user:dev": "npm --prefix aghaniya-user run build:dev",
+    "build:admin:prod": "npm --prefix pingzen-crm run build:prod",
+    "build:user:prod": "npm --prefix aghaniya-user run build:prod",
+    "deploy:admin:dev": "npm --prefix pingzen-crm run deploy:dev",
+    "deploy:user:dev": "npm --prefix aghaniya-user run deploy:dev",
+    "deploy:admin:prod": "npm --prefix pingzen-crm run deploy:prod",
+    "deploy:user:prod": "npm --prefix aghaniya-user run deploy:prod",
+    "deploy:rules:dev": "npm --prefix pingzen-crm run deploy:rules:dev",
+    "deploy:rules:prod": "npm --prefix pingzen-crm run deploy:rules:prod"
   },
   "devDependencies": {
     "firebase-admin": "^13.6.0"

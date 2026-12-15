@@ -1,5 +1,3 @@
-import { fetchWebhookData } from './webhooks';
-
 export interface Address {
     id: string;
     label: string;
@@ -89,25 +87,6 @@ export const defaultStats: CompanyStats = {
 };
 
 export function subscribeToStats(callback: (stats: CompanyStats) => void) {
-    let active = true;
-
     callback(defaultStats);
-
-    void fetchWebhookData<Partial<CompanyStats>>('site_statistics', defaultStats).then((remote) => {
-        if (!active || !remote) return;
-        callback({
-            ...defaultStats,
-            ...remote,
-            addresses: Array.isArray(remote.addresses) && remote.addresses.length > 0
-                ? remote.addresses
-                : defaultStats.addresses,
-            loanProducts: Array.isArray(remote.loanProducts) && remote.loanProducts.length > 0
-                ? remote.loanProducts
-                : defaultStats.loanProducts,
-        });
-    });
-
-    return () => {
-        active = false;
-    };
+    return () => {};
 }

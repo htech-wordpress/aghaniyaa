@@ -1,0 +1,22 @@
+{
+  "projects": {
+    "default": "aghaniya-enterprises-llp"
+  },
+  "targets": {
+    "aghaniya": {
+      "hosting": {
+        "admin": [
+          "aghaniya"
+        ]
+      }
+    },
+    "aghaniya-enterprises-llp": {
+      "hosting": {
+        "admin": [
+          "aghaniya-enterprises-llp-admin"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

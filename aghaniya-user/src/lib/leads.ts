@@ -1,11 +1,11 @@
 import type { Lead, LeadCategory } from './storage';
-import { sendWebhookSubmission } from './webhooks';
+import { recordStandaloneSubmission } from './brandLinks';
 
 export async function saveLeadAsync(
   category: LeadCategory,
   data: Record<string, unknown>
 ): Promise<Lead> {
-  const result = await sendWebhookSubmission(category, data);
+  const result = recordStandaloneSubmission(category, data);
 
   return {
     id: result.id,

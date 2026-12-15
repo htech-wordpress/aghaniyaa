@@ -2,7 +2,7 @@
 
 A modern, responsive customer-facing web application for a Bank Direct Selling Agent (DSA) platform built with React, TypeScript, Vite, and Shadcn UI.
 
-> **Note**: This is the customer-facing application. For the admin panel, see the `aghaniya-admin` project.
+> **Note**: This is the customer-facing application. For the admin panel, see the `pingzen-crm` project.
 
 ## Features
 
@@ -221,7 +221,7 @@ The platform features partnerships with leading financial institutions including
 
 ## Admin Panel
 
-For managing leads, users, and settings, see the separate **aghaniya-admin** project in the `aghaniya-admin` folder.
+For managing leads, users, and settings, see the separate **pingzen-crm** project in the `pingzen-crm` folder.
 
 ## License
 

@@ -1,0 +1,317 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { AdminLayout } from '@/components/admin/AdminLayout';
+import {
+  AccessDeniedState,
+  FormActions,
+  FormField,
+  FormSection,
+  LoadingState,
+  PageContainer,
+  PageHeader,
+} from '@/components/shared';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Input,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+} from '@/components/ui';
+import { useAgent } from '@/hooks/useAgent';
+import { useToast } from '@/hooks/useToast';
+import { getDatabaseInstance } from '@/lib/firebase';
+import { ref, get, set, child } from 'firebase/database';
+import { Building2, Link2, Mail, Save, Settings2 } from 'lucide-react';
+import { EmailSmtpSettingsPanel } from '@/components/admin/settings/EmailSmtpSettingsPanel';
+import { SystemSettingsTab } from '@/components/admin/settings/SystemSettingsTab';
+import { WebsiteLinksTab } from '@/components/admin/links/WebsiteLinksTab';
+
+interface CompanySettings {
+  companyName: string;
+  companyLogo: string;
+  companyEmail: string;
+  companyPhone: string;
+  companyAddress: string;
+  website: string;
+}
+
+export type SuperAdminSection = 'system' | 'links' | 'email' | 'company';
+
+const SECTION_META: Record<SuperAdminSection, { title: string; subtitle: string; breadcrumb: string }> = {
+  system: {
+    title: 'System Settings',
+    subtitle: 'Configure agent creation quotas and operational limits separately for each brand.',
+    breadcrumb: 'System',
+  },
+  links: {
+    title: 'Website & Ad Form Links (href)',
+    subtitle: 'Generate brand-scoped public form links and HTML <a> tags to embed in any website index.html or Meta Ads CTA.',
+    breadcrumb: 'Website Links',
+  },
+  email: {
+    title: 'Email Configuration',
+    subtitle: 'Configure SMTP server credentials and sender identity for automated emails.',
+    breadcrumb: 'Email',
+  },
+  company: {
+    title: 'Company Information',
+    subtitle: 'Manage corporate portal branding, fallback identity, logo, and default contact metadata.',
+    breadcrumb: 'Company',
+  },
+};
+
+export function AdminSuperAdminSettings({ section }: { section?: SuperAdminSection }) {
+  const { isSuperAdmin, loading: agentLoading } = useAgent();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
+
+  const initialTab = section || searchParams.get('tab') || 'system';
+  const [activeTab, setActiveTab] = useState(
+    ['system', 'links', 'email', 'company'].includes(initialTab)
+      ? initialTab
+      : 'system'
+  );
+
+  useEffect(() => {
+    if (section) {
+      setActiveTab(section);
+      return;
+    }
+    const qTab = searchParams.get('tab');
+    if (qTab && ['system', 'links', 'email', 'company'].includes(qTab)) {
+      setActiveTab(qTab);
+    }
+  }, [section, searchParams]);
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const [companySettings, setCompanySettings] = useState<CompanySettings>({
+    companyName: 'Aghaniya',
+    companyLogo: '',
+    companyEmail: '',
+    companyPhone: '',
+    companyAddress: '',
+    website: '',
+  });
+
+  const loadSettings = useCallback(async () => {
+    const db = getDatabaseInstance();
+    if (!db) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const companySnap = await get(child(ref(db), 'settings/company'));
+      if (companySnap.exists()) setCompanySettings(companySnap.val() as CompanySettings);
+    } catch (error) {
+      console.error('Error loading settings:', error);
+      toast.error('Failed to load settings');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (isSuperAdmin) {
+      void loadSettings();
+    } else if (!agentLoading) {
+      setLoading(false);
+    }
+  }, [isSuperAdmin, agentLoading, loadSettings]);
+
+  const saveSetting = async (
+    path: string,
+    data: CompanySettings,
+    name: string
+  ) => {
+    const db = getDatabaseInstance();
+    if (!db) return;
+    setSaving(true);
+    try {
+      await set(child(ref(db), path), data);
+      toast.success(`${name} settings saved`);
+    } catch (error) {
+      console.error(`Error saving ${name} settings:`, error);
+      toast.error(`Failed to save ${name} settings`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (agentLoading || loading) {
+    return (
+      <AdminLayout>
+        <PageContainer>
+          <LoadingState message="Loading SuperAdmin configuration..." />
+        </PageContainer>
+      </AdminLayout>
+    );
+  }
+
+  if (!isSuperAdmin) {
+    return (
+      <AdminLayout>
+        <PageContainer>
+          <AccessDeniedState description="You must be a SuperAdmin to configure global system settings." />
+        </PageContainer>
+      </AdminLayout>
+    );
+  }
+
+  const currentSectionMeta = section ? SECTION_META[section] : null;
+
+  return (
+    <AdminLayout>
+      <PageContainer maxWidth="lg">
+        <PageHeader
+          title={currentSectionMeta ? currentSectionMeta.title : 'SuperAdmin Settings'}
+          subtitle={
+            currentSectionMeta
+              ? currentSectionMeta.subtitle
+              : 'Configure global platform limits, website href links, SMTP email, and branding.'
+          }
+          breadcrumbs={[
+            { label: 'Configuration' },
+            { label: currentSectionMeta ? currentSectionMeta.breadcrumb : 'SuperAdmin Settings' },
+          ]}
+        />
+
+        <Tabs
+          value={section || activeTab}
+          onValueChange={(val) => {
+            if (section) return;
+            setActiveTab(val);
+            const next = new URLSearchParams(searchParams);
+            next.set('tab', val);
+            setSearchParams(next, { replace: true });
+          }}
+          className="w-full space-y-4"
+        >
+          {!section && (
+            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto">
+              <TabsTrigger value="system" className="gap-2 py-2">
+                <Settings2 className="h-4 w-4" />
+                System
+              </TabsTrigger>
+              <TabsTrigger value="links" className="gap-2 py-2">
+                <Link2 className="h-4 w-4" />
+                Website Links (href)
+              </TabsTrigger>
+              <TabsTrigger value="email" className="gap-2 py-2">
+                <Mail className="h-4 w-4" />
+                Email
+              </TabsTrigger>
+              <TabsTrigger value="company" className="gap-2 py-2">
+                <Building2 className="h-4 w-4" />
+                Company
+              </TabsTrigger>
+            </TabsList>
+          )}
+
+          <TabsContent value="links">
+            <WebsiteLinksTab />
+          </TabsContent>
+
+          <TabsContent value="system">
+            <SystemSettingsTab />
+          </TabsContent>
+
+          <TabsContent value="email">
+            <EmailSmtpSettingsPanel />
+          </TabsContent>
+
+          <TabsContent value="company">
+            <Card>
+              <CardHeader>
+                <CardTitle>Company Information</CardTitle>
+                <CardDescription>Configure company identity and portal branding.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <FormSection title="Brand & Contact">
+                  <FormField label="Company Name" htmlFor="company-name">
+                    <Input
+                      id="company-name"
+                      value={companySettings.companyName}
+                      onChange={(e) =>
+                        setCompanySettings({ ...companySettings, companyName: e.target.value })
+                      }
+                    />
+                  </FormField>
+                  <FormField label="Company Logo URL" htmlFor="company-logo">
+                    <Input
+                      id="company-logo"
+                      value={companySettings.companyLogo}
+                      onChange={(e) =>
+                        setCompanySettings({ ...companySettings, companyLogo: e.target.value })
+                      }
+                    />
+                  </FormField>
+                  <FormField label="Contact Email" htmlFor="company-email">
+                    <Input
+                      id="company-email"
+                      type="email"
+                      value={companySettings.companyEmail}
+                      onChange={(e) =>
+                        setCompanySettings({ ...companySettings, companyEmail: e.target.value })
+                      }
+                    />
+                  </FormField>
+                  <FormField label="Contact Phone" htmlFor="company-phone">
+                    <Input
+                      id="company-phone"
+                      type="tel"
+                      value={companySettings.companyPhone}
+                      onChange={(e) =>
+                        setCompanySettings({ ...companySettings, companyPhone: e.target.value })
+                      }
+                    />
+                  </FormField>
+                  <FormField label="Website" htmlFor="company-website">
+                    <Input
+                      id="company-website"
+                      type="url"
+                      value={companySettings.website}
+                      onChange={(e) =>
+                        setCompanySettings({ ...companySettings, website: e.target.value })
+                      }
+                    />
+                  </FormField>
+                  <FormField label="Address" htmlFor="company-address" className="sm:col-span-2">
+                    <Textarea
+                      id="company-address"
+                      rows={3}
+                      value={companySettings.companyAddress}
+                      onChange={(e) =>
+                        setCompanySettings({ ...companySettings, companyAddress: e.target.value })
+                      }
+                    />
+                  </FormField>
+                </FormSection>
+
+                <FormActions>
+                  <Button
+                    loading={saving}
+                    onClick={() => void saveSetting('settings/company', companySettings, 'Company')}
+                  >
+                    <Save className="h-4 w-4" />
+                    Save Company Settings
+                  </Button>
+                </FormActions>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
+      </PageContainer>
+    </AdminLayout>
+  );
+}
