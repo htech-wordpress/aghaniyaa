@@ -111,7 +111,7 @@ src/
 
 ## Forms & Lead Data Model
 
-The user site is a standalone corporate frontend that optionally links to hosted `pingzen-crm` form URLs via `VITE_*_HREF` links.
+The user site is a standalone corporate frontend that optionally links to hosted `pingzen` form URLs via `VITE_*_HREF` links.
 
 ### Required Lead Fields (website forms)
 

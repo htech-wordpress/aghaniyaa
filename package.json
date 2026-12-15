@@ -3,18 +3,18 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "dev:admin": "npm --prefix pingzen-crm run dev",
+    "dev:pingzen": "npm --prefix pingzen run dev",
     "dev:user": "npm --prefix aghaniya-user run dev",
-    "build:admin:dev": "npm --prefix pingzen-crm run build:dev",
+    "build:pingzen:dev": "npm --prefix pingzen run build:dev",
     "build:user:dev": "npm --prefix aghaniya-user run build:dev",
-    "build:admin:prod": "npm --prefix pingzen-crm run build:prod",
+    "build:pingzen:prod": "npm --prefix pingzen run build:prod",
     "build:user:prod": "npm --prefix aghaniya-user run build:prod",
-    "deploy:admin:dev": "npm --prefix pingzen-crm run deploy:dev",
+    "deploy:pingzen:dev": "npm --prefix pingzen run deploy:dev",
     "deploy:user:dev": "npm --prefix aghaniya-user run deploy:dev",
-    "deploy:admin:prod": "npm --prefix pingzen-crm run deploy:prod",
+    "deploy:pingzen:prod": "npm --prefix pingzen run deploy:prod",
     "deploy:user:prod": "npm --prefix aghaniya-user run deploy:prod",
-    "deploy:rules:dev": "npm --prefix pingzen-crm run deploy:rules:dev",
-    "deploy:rules:prod": "npm --prefix pingzen-crm run deploy:rules:prod"
+    "deploy:rules:dev": "npm --prefix pingzen run deploy:rules:dev",
+    "deploy:rules:prod": "npm --prefix pingzen run deploy:rules:prod"
   },
   "devDependencies": {
     "firebase-admin": "^13.6.0"
