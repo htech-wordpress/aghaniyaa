@@ -8,11 +8,11 @@
     "build": "tsc -b && vite build",
     "build:dev": "tsc -b && vite build --mode development && npm run postbuild",
     "build:prod": "tsc -b && vite build --mode production && npm run postbuild",
+    "build:hostinger": "npm run build:prod",
+    "package:hostinger": "npm run build:hostinger && node scripts/package-hostinger.cjs",
     "postbuild": "node scripts/generate-404.js && node scripts/fix-assets-case.cjs && node scripts/generate-sitemap.cjs",
     "lint": "eslint .",
-    "preview": "vite preview",
-    "deploy:dev": "npm run build:dev && firebase deploy --project aghaniya --only hosting:user",
-    "deploy:prod": "npm run build:prod && firebase deploy --project aghaniya-enterprises-llp --only hosting:user"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",
@@ -43,7 +43,6 @@
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
-    "firebase-admin": "^13.6.0",
     "globals": "^16.5.0",
     "tailwindcss": "^3.4.1",
     "typescript": "~5.9.3",

@@ -10,7 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
-.firebase
+hostinger-public_html.zip
 *.local
 
 # Editor directories and files
@@ -24,16 +24,9 @@ dist-ssr
 *.sln
 *.sw?
 
-# Service account credentials (do not commit)
-serviceAccountKey.json
-serviceAccountKey.*.json
-aghaniya-enterprises-llp-firebase-adminsdk-*.json
+# Environment & local credentials
 *.json
 !package.json
 !package-lock.json
-!firebase.json
-!.firebaserc
 !tsconfig*.json
-!firestore.indexes.json
-!database.rules.json
-
+!components.json

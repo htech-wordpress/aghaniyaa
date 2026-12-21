@@ -2,7 +2,7 @@
 
 A modern, responsive customer-facing web application for a Bank Direct Selling Agent (DSA) platform built with React, TypeScript, Vite, and Shadcn UI.
 
-> **Note**: This is the customer-facing application. For the admin panel, see the `pingzen` project.
+> **Note**: This repository contains the standalone customer-facing application in the `aghaniya-user` directory.
 
 ## Features
 
@@ -33,7 +33,7 @@ A modern, responsive customer-facing web application for a Bank Direct Selling A
 - **Shadcn UI** - Component library
 - **React Router** - Navigation
 - **Lucide React** - Icons
-- **Firebase** - Backend (Firestore for data storage)
+- **Hostinger Web Hosting** - Static Apache / LiteSpeed hosting (`.htaccess`)
 
 ## Getting Started
 
@@ -49,15 +49,7 @@ A modern, responsive customer-facing web application for a Bank Direct Selling A
 npm install
 ```
 
-2. Create a `.env` file with your Firebase configuration:
-```env
-VITE_FIREBASE_API_KEY=your_api_key
-VITE_FIREBASE_AUTH_DOMAIN=your_auth_domain
-VITE_FIREBASE_PROJECT_ID=your_project_id
-VITE_FIREBASE_STORAGE_BUCKET=your_storage_bucket
-VITE_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
-VITE_FIREBASE_APP_ID=your_app_id
-```
+2. Optional: configure `aghaniya-user/.env` if linking forms out to hosted external URLs (`VITE_WEBSITE_LEAD_HREF`, `VITE_META_ADS_LEAD_HREF`, `VITE_CONTACT_HREF`, `VITE_CAREERS_HREF`).
 
 3. Start the development server:
 ```bash
@@ -74,61 +66,20 @@ npm run build
 npm run preview
 ```
 
-## Deployment to GitHub Pages
+## Deployment to Hostinger
 
-> For Firebase Hosting multi-site deploys (admin + user), see `DEPLOYMENT.md` for target setup and `firebase target:apply` examples.
+Build and package `aghaniya-user` for Hostinger `public_html/`:
 
-This project is configured to automatically deploy to GitHub Pages using GitHub Actions.
+```bash
+cd aghaniya-user
+npm run package:hostinger
+```
 
-### Setup Instructions
+Upload `aghaniya-user/hostinger-public_html.zip` into Hostinger `public_html/` and extract it.
 
-1. **Enable GitHub Pages** in your repository settings:
-   - Go to your repository on GitHub
-   - Click on **Settings** tab
-   - Scroll down to **Pages** section in the left sidebar
-   - Under **Build and deployment**:
-     - **Source**: Select **"GitHub Actions"**
-   - Save the settings
-   
-   **Note**: The workflow includes `enablement: true` which should automatically enable Pages, but if you encounter the "Get Pages site failed" error, manually enable Pages in repository settings first.
+### GitHub Actions Build
 
-2. **Configure Base Path** (if needed):
-   - If your repository name is `username.github.io`, the app will be served from the root
-   - For project repositories, update the `VITE_BASE_PATH` in `.github/workflows/deploy.yml` to match your repository name
-   - Example: If your repo is `my-username/my-repo`, set `VITE_BASE_PATH: /my-repo/`
-
-3. **Push to main branch**:
-   - The workflow will automatically build and deploy your application
-   - The deployment will be available at: `https://yourusername.github.io/repository-name/`
-   - **SPA Routing**: The workflow automatically generates a `404.html` file to support client-side routing
-
-4. **Check deployment status**:
-   - Go to the Actions tab in your GitHub repository
-   - Monitor the "Deploy to GitHub Pages" workflow
-   - Verify that `404.html` is generated in the build artifacts
-
-**Note**: The `404.html` file is automatically generated during build to handle SPA routing on GitHub Pages.
-
-### Troubleshooting
-
-If you encounter the error: `"Get Pages site failed. Please verify that the repository has Pages enabled"`:
-
-1. **Manually enable GitHub Pages**:
-   - Go to your repository → Settings → Pages
-   - Under "Build and deployment", select "GitHub Actions" as the source
-   - Click Save
-
-2. **Check repository permissions**:
-   - Ensure the GitHub Actions has the necessary permissions
-   - The workflow requires `pages: write` and `id-token: write` permissions (already configured)
-
-3. **Verify workflow file**:
-   - Ensure `.github/workflows/deploy.yml` is committed to the repository
-   - The workflow should trigger on push to `main` branch
-
-4. **Run the workflow**:
-   - After enabling Pages, the workflow should run automatically on the next push
-   - Or manually trigger it from the Actions tab → "Deploy to GitHub Pages" → "Run workflow"
+The repository includes `.github/workflows/deploy.yml`, which automatically builds and packages `hostinger-public_html.zip` on pushes to `main`.
 
 ### Manual Deployment
 
@@ -164,8 +115,10 @@ src/
 │   ├── OurTeam.tsx      # Team page
 │   └── Careers.tsx      # Careers page
 ├── lib/
-│   ├── firebase.ts      # Firebase configuration
-│   ├── leads.ts         # Lead management functions
+│   ├── brandLinks.ts    # External hosted form href & local fallback helpers
+│   ├── branches.ts      # Static branch listings
+│   ├── leads.ts         # Lead submission helpers
+│   ├── stats.ts         # Static company metrics, addresses & loan products
 │   └── utils.ts         # Utility functions
 └── App.tsx              # Main app component with routing
 ```
@@ -215,13 +168,19 @@ The platform features partnerships with leading financial institutions including
 - ✅ Type-safe with TypeScript
 - ✅ Fast development with Vite
 - ✅ CIBIL score checker
-- ✅ Lead submission to Firebase
-- ✅ SPA routing support for GitHub Pages
+- ✅ Lead capture (standalone fallback + optional external `href` links)
+- ✅ SPA routing support (`.htaccess` & `404.html`)
 - ✅ WhatsApp integration
 
-## Admin Panel
+## Project Directory
 
-For managing leads, users, and settings, see the separate **pingzen** project in the `pingzen` folder.
+Run all commands inside the standalone `aghaniya-user` folder:
+
+```bash
+cd aghaniya-user
+npm install
+npm run dev
+```
 
 ## License
 

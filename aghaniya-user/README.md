@@ -23,10 +23,9 @@ This repository contains the user-facing website for Aghaniya — a financial se
 ## Features
 
 - 🏠 **Marketing Pages** — Home, Loans, Loan Detail, About, Contact, Careers
-- 🧾 **Loan Application Forms** — Multi-field loan/contact forms integrated with Firebase/lead storage
+- 🧾 **Loan Application Forms** — Multi-field loan/contact forms with standalone fallback & optional `VITE_*_HREF` external form support
 - 🧮 **EMI Calculator** — Client-facing calculator for loan repayments
 - 📞 **WhatsApp / Contact Integration** — Quick contact buttons
-- 🛠️ **Admin-ready leads** — Frontend forms submit to Firestore (consumable by the admin panel)
 - 🎯 **Responsive UI** — Built with Tailwind CSS and accessible components
 
 ---
@@ -36,7 +35,6 @@ This repository contains the user-facing website for Aghaniya — a financial se
 ### Prerequisites
 
 - Node.js 18+ and npm
-- Firebase project (Auth optional; Firestore required to persist leads)
 
 ### Install
 
@@ -44,21 +42,16 @@ This repository contains the user-facing website for Aghaniya — a financial se
 npm install
 ```
 
-### Environment
+### Environment (Optional)
 
-Create a `.env` file at the project root with your Firebase credentials (Vite `VITE_` prefix):
+Configure `.env` if linking out to external hosted forms:
 
 ```env
-VITE_FIREBASE_API_KEY=your_api_key
-VITE_FIREBASE_AUTH_DOMAIN=your_auth_domain
-VITE_FIREBASE_PROJECT_ID=your_project_id
-VITE_FIREBASE_STORAGE_BUCKET=your_storage_bucket
-VITE_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
-VITE_FIREBASE_APP_ID=your_app_id
-VITE_FIREBASE_MEASUREMENT_ID=your_measurement_id # optional
+VITE_WEBSITE_LEAD_HREF=
+VITE_META_ADS_LEAD_HREF=
+VITE_CONTACT_HREF=
+VITE_CAREERS_HREF=
 ```
-
-> Keep credentials out of source control. For production, use your hosting provider's environment variable configuration.
 
 ### Run locally
 
@@ -86,9 +79,11 @@ src/
 │   ├── ui/            # design primitives (Button, Input, Select)
 │   └── ...            # BannerSlider, LoanForm, TeamPreview, WhatsAppButton
 ├── lib/
-│   ├── firebase.ts    # firebase setup & helpers
-│   ├── leads.ts       # lead mapping helpers used by forms
-│   └── storage.ts     # upload helpers
+│   ├── brandLinks.ts  # external form href & local fallback helpers
+│   ├── branches.ts    # static branch listings
+│   ├── leads.ts       # lead helpers used by forms
+│   ├── stats.ts       # static stats & loan product definitions
+│   └── storage.ts     # lead types
 ├── pages/             # route pages (Home, Loans, LoanDetail, Contact, Careers...)
 ├── App.tsx
 └── main.tsx
@@ -111,7 +106,7 @@ src/
 
 ## Forms & Lead Data Model
 
-The user site is a standalone corporate frontend that optionally links to hosted `pingzen` form URLs via `VITE_*_HREF` links.
+The user site is a standalone corporate frontend that optionally links to hosted external form URLs via `VITE_*_HREF` links.
 
 ### Required Lead Fields (website forms)
 
@@ -171,10 +166,20 @@ Forms must include explicit consent text (checkbox) confirming the user agrees t
 
 ## Deployment
 
-Recommended hosts: Vercel, Netlify, Firebase Hosting.
+Recommended hosts: Hostinger Web Hosting (Shared / Cloud / Static), Vercel, Netlify.
 
-- Ensure `VITE_` env vars are populated in the host's dashboard.
-- For Firebase Hosting, configure `firebase.json` and run `firebase deploy --only hosting` after building.
+### Hostinger Web Hosting (Manual Upload or Git Deploy)
+
+1. Generate the production build and ready-to-upload zip bundle:
+   ```bash
+   cd aghaniya-user
+   npm install
+   npm run package:hostinger
+   ```
+2. **Manual File Manager Upload:** Open Hostinger hPanel -> **Files -> File Manager** -> `public_html/`, upload `aghaniya-user/hostinger-public_html.zip`, and extract its contents directly into `public_html/` (ensure `.htaccess`, `index.html`, `sitemap.xml`, `robots.txt`, and `assets/` are at the root of `public_html/`).
+3. **Hostinger Git / Node Web App Deploy:** Set Root Directory to `aghaniya-user`, Build Command to `npm run build`, and Output Directory to `dist`.
+
+- Ensure `VITE_` env vars are populated before building if linking out to hosted lead forms.
 
 ---
 
@@ -188,9 +193,8 @@ Recommended hosts: Vercel, Netlify, Firebase Hosting.
 
 ## Troubleshooting
 
-- Missing leads: confirm Firestore rules allow writes from the web client and that the Firebase config is correct.
-- Form errors: validate required fields and check console for network/permission errors.
-- Broken images: check asset paths and ensure files are present in `public/Assets` or `src/assets`.
+- Form errors: validate required fields and check `VITE_*_HREF` configuration if external form redirects are used.
+- Broken images: check asset paths and ensure files are present in `public/assets` with matching lowercase casing.
 
 ---
 

@@ -1,4 +1,4 @@
-name: Deploy Separate Projects to Firebase Hosting
+name: Build Aghaniya User Panel for Hostinger
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
       - main
 
 jobs:
-  deploy_user_panel:
+  build_hostinger_bundle:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -24,7 +24,7 @@ jobs:
       - name: Install Dependencies
         run: npm install
 
-      - name: Configure User Panel Env
+      - name: Configure Production Env
         run: |
           cat <<EOF > .env.production
           VITE_WEBSITE_LEAD_HREF=${{ secrets.VITE_WEBSITE_LEAD_HREF }}
@@ -33,55 +33,11 @@ jobs:
           VITE_CAREERS_HREF=${{ secrets.VITE_CAREERS_HREF }}
           EOF
 
-      - name: Build User Panel
-        run: npm run build:prod
+      - name: Build & Package for Hostinger
+        run: npm run package:hostinger
 
-      - name: Install Firebase Tools
-        run: npm install -g firebase-tools
-
-      - name: Deploy User Panel
-        run: firebase deploy --project aghaniya-enterprises-llp --only hosting:user
-        env:
-          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
-
-  deploy_pingzen:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: pingzen
-
-    steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Upload Hostinger Deployment Bundle
+        uses: actions/upload-artifact@v4
         with:
-          node-version: 20
-
-      - name: Install Dependencies
-        run: npm install
-
-      - name: Configure PingZen Env
-        run: |
-          cat <<EOF > .env.production
-          VITE_FIREBASE_API_KEY=${{ secrets.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN=${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_DATABASE_URL=${{ secrets.VITE_FIREBASE_DATABASE_URL }}
-          VITE_FIREBASE_PROJECT_ID=${{ secrets.VITE_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_APP_ID=${{ secrets.VITE_FIREBASE_APP_ID }}
-          VITE_FIREBASE_MESSAGING_SENDER_ID=${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-          VITE_FIREBASE_STORAGE_BUCKET=${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
-          VITE_FIREBASE_MEASUREMENT_ID=${{ secrets.VITE_FIREBASE_MEASUREMENT_ID }}
-          EOF
-
-      - name: Build PingZen
-        run: npm run build:prod
-
-      - name: Install Firebase Tools
-        run: npm install -g firebase-tools
-
-      - name: Deploy PingZen
-        run: firebase deploy --project aghaniya-enterprises-llp --only hosting:admin
-        env:
-          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          name: hostinger-public_html
+          path: aghaniya-user/hostinger-public_html.zip

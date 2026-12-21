@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { Home } from '@/pages/Home';
@@ -45,6 +45,7 @@ function App() {
             {/* <Route path="/certificates-awards" element={<CertificatesAwards />} />
             <Route path="/media" element={<Media />} /> */}
             <Route path="/partners" element={<Partners />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
         <Footer />
