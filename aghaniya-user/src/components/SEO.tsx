@@ -50,11 +50,23 @@ export function SEO({ title, description, keywords, ogImage, ogUrl }: SEOProps) 
             document.querySelector('meta[property="twitter:image"]')?.setAttribute('content', ogImage);
         }
 
-        // Update OG URL
-        if (ogUrl) {
-            document.querySelector('meta[property="og:url"]')?.setAttribute('content', ogUrl);
-            document.querySelector('meta[property="twitter:url"]')?.setAttribute('content', ogUrl);
+        // Update OG URL & Canonical link
+        const resolvedUrl =
+            ogUrl ||
+            (typeof window !== 'undefined'
+                ? `${window.location.origin}${window.location.pathname}`
+                : 'https://aghaniyaenterprises.com/');
+
+        document.querySelector('meta[property="og:url"]')?.setAttribute('content', resolvedUrl);
+        document.querySelector('meta[property="twitter:url"]')?.setAttribute('content', resolvedUrl);
+
+        let canonicalLink = document.querySelector('link[rel="canonical"]');
+        if (!canonicalLink) {
+            canonicalLink = document.createElement('link');
+            canonicalLink.setAttribute('rel', 'canonical');
+            document.head.appendChild(canonicalLink);
         }
+        canonicalLink.setAttribute('href', resolvedUrl);
 
         // Optional: Reset on unmount
         return () => {

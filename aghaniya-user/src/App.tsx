@@ -18,6 +18,8 @@ import { Careers } from './pages/Careers';
 // import { CertificatesAwards } from '@/pages/CertificatesAwards';
 // import { Media } from '@/pages/Media';
 import { Partners } from '@/pages/Partners';
+import { PrivacyPolicy } from '@/pages/PrivacyPolicy';
+import { TermsOfService } from '@/pages/TermsOfService';
 import { ScrollToTop } from '@/components/ScrollToTop';
 
 function App() {
@@ -45,6 +47,8 @@ function App() {
             {/* <Route path="/certificates-awards" element={<CertificatesAwards />} />
             <Route path="/media" element={<Media />} /> */}
             <Route path="/partners" element={<Partners />} />
+            <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+            <Route path="/terms" element={<TermsOfService />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

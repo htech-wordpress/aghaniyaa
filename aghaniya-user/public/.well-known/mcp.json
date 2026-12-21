@@ -1,0 +1,7 @@
+{
+  "name": "aghaniya-enterprises-webmcp",
+  "version": "1.0.0",
+  "serverCard": "https://aghaniyaenterprises.com/.well-known/mcp/server-card.json",
+  "llmsTxt": "https://aghaniyaenterprises.com/llms.txt",
+  "transport": "webmcp"
+}

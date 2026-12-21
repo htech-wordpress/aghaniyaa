@@ -11,6 +11,9 @@ export function FooterBottomBar() {
         </p>
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <Link to="/about" className="hover:text-white transition-colors">
+            About Us
+          </Link>
           <Link to="/loans" className="hover:text-white transition-colors">
             Loans
           </Link>
@@ -22,6 +25,12 @@ export function FooterBottomBar() {
           </Link>
           <Link to="/contact" className="hover:text-white transition-colors">
             Contact Us
+          </Link>
+          <Link to="/privacy-policy" className="hover:text-white transition-colors">
+            Privacy Policy
+          </Link>
+          <Link to="/terms" className="hover:text-white transition-colors">
+            Terms of Service
           </Link>
         </div>
       </div>

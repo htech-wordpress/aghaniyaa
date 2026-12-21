@@ -1,0 +1,66 @@
+{
+  "$schema": "https://modelcontextprotocol.io/schemas/server-card/v1",
+  "serverInfo": {
+    "name": "aghaniya-enterprises-webmcp",
+    "title": "Aghaniya Enterprises LLP Financial Advisory Tools",
+    "version": "1.0.0",
+    "description": "In-browser WebMCP tools exposed by Aghaniya Enterprises LLP for discovering 36 loan products, computing loan EMIs in INR, and retrieving official office and branch contact details."
+  },
+  "website": "https://aghaniyaenterprises.com",
+  "documentation": "https://aghaniyaenterprises.com/llms.txt",
+  "transport": {
+    "type": "webmcp",
+    "api": "navigator.modelContext",
+    "endpoint": "https://aghaniyaenterprises.com/"
+  },
+  "capabilities": {
+    "tools": {
+      "listChanged": false
+    }
+  },
+  "tools": [
+    {
+      "name": "list_loan_products",
+      "description": "List available retail, home, personal, business, LAP, education, auto, and gold loan products offered by Aghaniya Enterprises LLP.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Optional keyword filter such as \"home\", \"business\", \"lap\", or \"car\"."
+          }
+        }
+      }
+    },
+    {
+      "name": "calculate_emi",
+      "description": "Calculate monthly loan EMI, total interest payable, and total repayment amount for a principal, annual interest rate, and tenure in months.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "principal": {
+            "type": "number",
+            "description": "Principal loan amount in INR"
+          },
+          "annualRate": {
+            "type": "number",
+            "description": "Annual interest rate percentage (e.g. 8.5)"
+          },
+          "tenureMonths": {
+            "type": "number",
+            "description": "Repayment period in months (e.g. 240)"
+          }
+        },
+        "required": ["principal", "annualRate", "tenureMonths"]
+      }
+    },
+    {
+      "name": "get_contact_branches",
+      "description": "Get official head office, branch addresses, phone numbers, and contact emails for Aghaniya Enterprises LLP.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

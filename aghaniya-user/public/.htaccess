@@ -1,25 +1,60 @@
 Options -MultiViews -Indexes
-ErrorDocument 404 /index.html
+ErrorDocument 404 /404.html
 
 # ==============================================================================
-# Hostinger Apache / LiteSpeed SPA Routing
+# MIME Types & Content Negotiation
+# ==============================================================================
+<IfModule mod_mime.c>
+  AddType "text/markdown; charset=utf-8" .md
+</IfModule>
+
+# ==============================================================================
+# Hostinger Apache / LiteSpeed Routing & Agent Markdown Negotiation
 # ==============================================================================
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
 
-  # Allow direct access to index.html and real static files/directories
+  # Allow direct access to index.html, 404.html, and real static files/directories
   RewriteRule ^index\.html$ - [L]
-  RewriteCond %{REQUEST_FILENAME} !-f
-  RewriteCond %{REQUEST_FILENAME} !-d
-  RewriteCond %{REQUEST_FILENAME} !-l
-  RewriteRule . /index.html [L]
+  RewriteRule ^404\.html$ - [L]
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d [OR]
+  RewriteCond %{REQUEST_FILENAME} -l
+  RewriteRule ^ - [L]
+
+  # Serve Markdown when agents/clients explicitly request Accept: text/markdown
+  RewriteCond %{HTTP_ACCEPT} text/markdown [NC]
+  RewriteRule ^$ /index.md [L,T=text/markdown]
+
+  RewriteCond %{HTTP_ACCEPT} text/markdown [NC]
+  RewriteCond %{DOCUMENT_ROOT}/$1.md -f
+  RewriteRule ^([a-z0-9-]+)/?$ /$1.md [L,T=text/markdown]
+
+  RewriteCond %{HTTP_ACCEPT} text/markdown [NC]
+  RewriteRule ^loans/[^/]+/?$ /loans.md [L,T=text/markdown]
+
+  # Known SPA routes resolve to index.html (HTTP 200)
+  RewriteRule ^(about|contact|loans|loans/[^/]+|emi-calculator|our-team|careers|testimonials|partners|privacy-policy|terms)/?$ /index.html [L]
+
+  # Unknown routes return a real HTTP 404 (renders ErrorDocument 404 /404.html)
+  RewriteRule . - [R=404,L]
 </IfModule>
 
 # ==============================================================================
-# Caching Policy (Fresh HTML shell + Long-lived hashed assets)
+# Caching Policy, Link Headers & Content Negotiation Vary
 # ==============================================================================
 <IfModule mod_headers.c>
+  Header append Vary Accept
+
+  <Files "index.html">
+    Header add Link "</llms.txt>; rel=\"llms\"; type=\"text/plain\""
+    Header add Link "</sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\""
+    Header add Link "</index.md>; rel=\"alternate\"; type=\"text/markdown\""
+    Header add Link "</.well-known/mcp/server-card.json>; rel=\"mcp-server-card\"; type=\"application/json\""
+    Header add Link "<https://aghaniyaenterprises.com/>; rel=\"canonical\""
+  </Files>
+
   <FilesMatch "\.(html|htm)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
     Header set Pragma "no-cache"

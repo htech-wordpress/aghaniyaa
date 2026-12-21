@@ -9,6 +9,11 @@
 
   <!-- SEO Meta Tags -->
   <title>Aghaniya Enterprises LLP | India's Leading Loans Distributor</title>
+  <link rel="canonical" href="https://aghaniyaenterprises.com/" />
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="/llms.txt" />
+  <link rel="alternate" type="text/markdown" title="Markdown Home" href="/index.md" />
+  <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
+  <link rel="mcp-server-card" type="application/json" href="/.well-known/mcp/server-card.json" />
   <meta name="description"
     content="Aghaniya Enterprises LLP is India's leading loan distribution company with over 10 years of legacy, serving over 10 thousand clients with 100+ financial partners." />
   <meta name="keywords"
@@ -35,58 +40,190 @@
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
-      "@type": "Organization",
-      "@id": "https://aghaniyaenterprises.com/#organization",
-      "name": "Aghaniya Enterprises LLP",
-      "legalName": "Aghaniya Enterprises LLP",
-      "url": "https://aghaniyaenterprises.com",
-      "logo": {
-        "@type": "ImageObject",
-        "url": "https://aghaniyaenterprises.com/Aghaniya%20logo.svg",
-        "width": "512",
-        "height": "512"
-      },
-      "image": "https://aghaniyaenterprises.com/Aghaniya%20logo.svg",
-      "foundingDate": "2014",
-      "founders": [
+      "@graph": [
         {
-          "@type": "Person",
-          "name": "Jibu Kumar"
+          "@type": ["Organization", "FinancialService"],
+          "@id": "https://aghaniyaenterprises.com/#organization",
+          "name": "Aghaniya Enterprises LLP",
+          "legalName": "Aghaniya Enterprises LLP",
+          "url": "https://aghaniyaenterprises.com",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://aghaniyaenterprises.com/Aghaniya%20logo.svg",
+            "width": 512,
+            "height": 512
+          },
+          "image": "https://aghaniyaenterprises.com/Aghaniya%20logo.svg",
+          "foundingDate": "2014",
+          "telephone": "+91 70585 19247",
+          "email": "aghaniyaenterprises@gmail.com",
+          "priceRange": "8.50% - 12.00% p.a. indicative",
+          "founders": [
+            { "@type": "Person", "name": "Jibu Kumar" },
+            { "@type": "Person", "name": "Rakesh Kumar" }
+          ],
+          "address": {
+            "@type": "PostalAddress",
+            "streetAddress": "Sohrab Hall, 2nd Floor, Near Pune Station",
+            "addressLocality": "Pune",
+            "addressRegion": "Maharashtra",
+            "postalCode": "411001",
+            "addressCountry": "IN"
+          },
+          "contactPoint": [
+            {
+              "@type": "ContactPoint",
+              "telephone": "+91 70585 19247",
+              "email": "aghaniyaenterprises@gmail.com",
+              "contactType": "customer service",
+              "areaServed": "IN",
+              "availableLanguage": ["en", "hi", "mr"]
+            },
+            {
+              "@type": "ContactPoint",
+              "telephone": "+91 81203 63091",
+              "email": "support@aghaniyaenterprises.com",
+              "contactType": "sales",
+              "areaServed": "IN",
+              "availableLanguage": ["en", "hi", "mr"]
+            }
+          ],
+          "sameAs": [
+            "https://www.facebook.com/aghaniyaenterprises",
+            "https://www.instagram.com/aghaniyaenterprises",
+            "https://www.linkedin.com/company/aghaniya-enterprises-llp"
+          ],
+          "description": "Aghaniya Enterprises LLP is India's leading loan distribution company with over 10 years of legacy, serving clients across 10+ cities with 10+ banking and NBFC partners and ₹100 Cr+ disbursed loans."
         },
         {
-          "@type": "Person",
-          "name": "Rakesh Kumar"
+          "@type": "LocalBusiness",
+          "@id": "https://aghaniyaenterprises.com/#head-office",
+          "name": "Aghaniya Enterprises LLP — Head Office Pune",
+          "image": "https://aghaniyaenterprises.com/Aghaniya%20logo.svg",
+          "url": "https://aghaniyaenterprises.com/contact",
+          "telephone": "+91 70585 19247",
+          "email": "aghaniyaenterprises@gmail.com",
+          "priceRange": "₹₹",
+          "parentOrganization": { "@id": "https://aghaniyaenterprises.com/#organization" },
+          "address": {
+            "@type": "PostalAddress",
+            "streetAddress": "Sohrab Hall, 2nd Floor, Near Pune Station",
+            "addressLocality": "Pune",
+            "addressRegion": "Maharashtra",
+            "postalCode": "411001",
+            "addressCountry": "IN"
+          },
+          "openingHoursSpecification": [
+            {
+              "@type": "OpeningHoursSpecification",
+              "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+              "opens": "10:00",
+              "closes": "19:00"
+            }
+          ],
+          "sameAs": [
+            "https://www.facebook.com/aghaniyaenterprises",
+            "https://www.instagram.com/aghaniyaenterprises",
+            "https://www.linkedin.com/company/aghaniya-enterprises-llp"
+          ]
+        },
+        {
+          "@type": "LocalBusiness",
+          "@id": "https://aghaniyaenterprises.com/#navi-mumbai-branch",
+          "name": "Aghaniya Enterprises LLP — Navi Mumbai Branch",
+          "image": "https://aghaniyaenterprises.com/Aghaniya%20logo.svg",
+          "url": "https://aghaniyaenterprises.com/contact",
+          "telephone": "+91 81203 63091",
+          "email": "support@aghaniyaenterprises.com",
+          "priceRange": "₹₹",
+          "parentOrganization": { "@id": "https://aghaniyaenterprises.com/#organization" },
+          "address": {
+            "@type": "PostalAddress",
+            "streetAddress": "Sector 17, Vashi",
+            "addressLocality": "Navi Mumbai",
+            "addressRegion": "Maharashtra",
+            "addressCountry": "IN"
+          }
+        },
+        {
+          "@type": "WebSite",
+          "@id": "https://aghaniyaenterprises.com/#website",
+          "name": "Aghaniya Enterprises LLP",
+          "url": "https://aghaniyaenterprises.com/",
+          "publisher": { "@id": "https://aghaniyaenterprises.com/#organization" }
+        },
+        {
+          "@type": "ItemList",
+          "@id": "https://aghaniyaenterprises.com/#loan-products",
+          "name": "Core Loan Products",
+          "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": "Home Loan (from 8.50% p.a.)", "url": "https://aghaniyaenterprises.com/loans/home-loan" },
+            { "@type": "ListItem", "position": 2, "name": "Personal Loan (from 10.99% p.a.)", "url": "https://aghaniyaenterprises.com/loans/personal-loan" },
+            { "@type": "ListItem", "position": 3, "name": "Business Loan (from 12.00% p.a.)", "url": "https://aghaniyaenterprises.com/loans/business-loan" },
+            { "@type": "ListItem", "position": 4, "name": "Loan Against Property / LAP (from 9.25% p.a.)", "url": "https://aghaniyaenterprises.com/loans/lap" },
+            { "@type": "ListItem", "position": 5, "name": "Education Loan (from 9.50% p.a.)", "url": "https://aghaniyaenterprises.com/loans/education-loan" },
+            { "@type": "ListItem", "position": 6, "name": "Auto Loan (from 8.75% p.a.)", "url": "https://aghaniyaenterprises.com/loans/auto-loan" },
+            { "@type": "ListItem", "position": 7, "name": "Gold Loan (from 9.00% p.a.)", "url": "https://aghaniyaenterprises.com/loans/gold-loan" }
+          ]
         }
-      ],
-      "address": {
-        "@type": "PostalAddress",
-        "streetAddress": "Sohrab Hall, 2nd Floor, Near Pune Station",
-        "addressLocality": "Pune",
-        "addressRegion": "Maharashtra",
-        "postalCode": "411001",
-        "addressCountry": "IN"
-      },
-      "contactPoint": {
-        "@type": "ContactPoint",
-        "telephone": "+91 70585 19247",
-        "email": "aghaniyaenterprises@gmail.com",
-        "contactType": "customer service",
-        "areaServed": "IN",
-        "availableLanguage": ["en", "hi", "mr"]
-      },
-      "sameAs": [
-        "https://www.facebook.com/aghaniyaenterprises",
-        "https://www.instagram.com/aghaniyaenterprises",
-        "https://www.linkedin.com/company/aghaniya-enterprises-llp"
-      ],
-      "description": "Aghaniya Enterprises LLP is India's leading loan distribution company with over 10 years of legacy, serving over 10 thousand clients with 100+ financial partners."
+      ]
     }
   </script>
 
 </head>
 
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <header>
+      <a href="/">Aghaniya Enterprises LLP</a>
+      <nav aria-label="Primary Navigation">
+        <a href="/">Home</a>
+        <a href="/about">About Us</a>
+        <a href="/loans">Loan Products</a>
+        <a href="/emi-calculator">EMI Calculator</a>
+        <a href="/partners">Partners</a>
+        <a href="/our-team">Our Team</a>
+        <a href="/careers">Careers</a>
+        <a href="/contact">Contact Us</a>
+      </nav>
+    </header>
+    <main>
+      <h1>India's Leading Loan Distribution Company — Aghaniya Enterprises LLP</h1>
+      <p>Established in 2014 and headquartered in Pune, Maharashtra, Aghaniya Enterprises LLP offers retail, MSME, and corporate credit advisory across 10+ cities with 10+ financial partners and over ₹100 Cr+ in disbursed loans.</p>
+
+      <section aria-labelledby="loan-offerings-heading">
+        <h2 id="loan-offerings-heading">Loan Products &amp; Indicative Interest Rates</h2>
+        <h3><a href="/loans/home-loan">Home Loan</a> — Starting 8.50 % P.A*</h3>
+        <p>Financing for residential property purchase, construction, and balance transfer.</p>
+        <h3><a href="/loans/personal-loan">Personal Loan</a> — Starting 10.99 % P.A*</h3>
+        <p>Unsecured personal loans for salaried and self-employed individuals.</p>
+        <h3><a href="/loans/business-loan">Business Loan</a> — Starting 12.00 % P.A*</h3>
+        <p>Working capital, term loans, CC limits, and machinery finance for MSMEs.</p>
+        <h3><a href="/loans/lap">Loan Against Property (LAP)</a> — Starting 9.25 % P.A*</h3>
+        <p>Secured financing backed by residential or commercial property.</p>
+        <h3><a href="/loans">All 36 Specialized Loan Solutions</a></h3>
+        <p>Includes Education Loans (9.50 % P.A*), Auto Loans (8.75 % P.A*), Gold Loans (9.00 % P.A*), Doctor Loans, Overdraft (OD/DoD), and SME Finance.</p>
+      </section>
+
+      <section aria-labelledby="offices-heading">
+        <h2 id="offices-heading">Offices &amp; Contact Information</h2>
+        <h3>Head Office — Pune</h3>
+        <p>Aghaniya Enterprises LLP, Sohrab Hall, 2nd Floor, Near Pune Station, Pune - 411001, Maharashtra, India. Phone: <a href="tel:+917058519247">+91 70585 19247</a> | Email: <a href="mailto:aghaniyaenterprises@gmail.com">aghaniyaenterprises@gmail.com</a></p>
+        <h3>Navi Mumbai Branch</h3>
+        <p>Sector 17, Vashi, Mumbai, Maharashtra, India. Phone: <a href="tel:+918120363091">+91 81203 63091</a></p>
+      </section>
+    </main>
+    <footer>
+      <nav aria-label="Footer Navigation">
+        <a href="/about">About Us</a>
+        <a href="/contact">Contact Us</a>
+        <a href="/privacy-policy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="/llms.txt">LLMs.txt</a>
+        <a href="/sitemap.xml">Sitemap</a>
+      </nav>
+    </footer>
+  </div>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 

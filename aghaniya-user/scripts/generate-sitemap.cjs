@@ -15,6 +15,8 @@ const STATIC_ROUTES = [
   { path: '/careers', priority: '0.6', changefreq: 'monthly' },
   { path: '/testimonials', priority: '0.6', changefreq: 'monthly' },
   { path: '/partners', priority: '0.6', changefreq: 'monthly' },
+  { path: '/privacy-policy', priority: '0.5', changefreq: 'yearly' },
+  { path: '/terms', priority: '0.5', changefreq: 'yearly' },
 ];
 
 function extractLoanProductRoutes() {
@@ -60,6 +62,8 @@ ${allRoutes
 
     const robotsContent = `User-agent: *
 Allow: /
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+
 Sitemap: ${DOMAIN}/sitemap.xml
 `;
 

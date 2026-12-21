@@ -1,0 +1,27 @@
+# Aghaniya Enterprises LLP
+
+> India's leading loan distribution company and financial advisory LLP headquartered in Pune, Maharashtra, connecting retail, MSME, and corporate borrowers with 10+ trusted banks and NBFC partners across 36 loan products.
+
+Aghaniya Enterprises LLP brings 10+ years of experience and ₹100 Cr+ in disbursed loans across 10+ Indian cities. Services include Home Loans (from 8.50% p.a.), Personal Loans (from 10.99% p.a.), Business Loans (from 12.00% p.a.), Loan Against Property (LAP from 9.25% p.a.), Education Loans, Auto Loans, Gold Loans, Working Capital (CC/OD/DoD), and Machinery/Equipment Finance.
+
+## Core Pages
+
+- [Home](https://aghaniyaenterprises.com/index.md): Overview of Aghaniya Enterprises LLP, key metrics, featured loan categories, and branch contacts.
+- [All Loan Products](https://aghaniyaenterprises.com/loans.md): Complete catalog of 36 retail, MSME, commercial, and corporate loan products with indicative starting rates.
+- [About Us](https://aghaniyaenterprises.com/about.md): Company background, leadership, 10+ year legacy, and advisory mission.
+- [EMI Calculator](https://aghaniyaenterprises.com/emi-calculator.md): Monthly loan installment calculation guidance and formula reference.
+- [Contact & Branches](https://aghaniyaenterprises.com/contact.md): Head office in Pune, Navi Mumbai branch, phone numbers, and official email.
+
+## Company & Ecosystem
+
+- [Our Team](https://aghaniyaenterprises.com/our-team.md): Leadership and advisory team profiles.
+- [Banking & NBFC Partners](https://aghaniyaenterprises.com/partners.md): Partner lending institutions and co-lending network.
+- [Testimonials](https://aghaniyaenterprises.com/testimonials.md): Client feedback across retail and commercial disbursements.
+- [Careers](https://aghaniyaenterprises.com/careers.md): Open roles and recruitment contact information.
+
+## Legal & Agent Specifications
+
+- [Privacy Policy](https://aghaniyaenterprises.com/privacy-policy.md): Data handling, inquiry processing, and privacy practices.
+- [Terms of Service](https://aghaniyaenterprises.com/terms.md): Website usage terms and financial advisory disclosures.
+- [MCP Server Card](https://aghaniyaenterprises.com/.well-known/mcp/server-card.json): Machine-readable WebMCP capability manifest (`list_loan_products`, `calculate_emi`, `get_contact_branches`).
+- [Sitemap](https://aghaniyaenterprises.com/sitemap.xml): Canonical XML sitemap of public routes.

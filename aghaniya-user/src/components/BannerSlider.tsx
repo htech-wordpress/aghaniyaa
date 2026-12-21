@@ -92,9 +92,15 @@ export function BannerSlider() {
                 <span className="inline-block px-3 py-1 md:px-4 md:py-1.5 bg-white/20 backdrop-blur-md rounded-full text-[10px] md:text-sm font-bold mb-4 md:mb-6 border border-white/30 uppercase tracking-widest shadow-sm">
                   Featured Offer
                 </span>
-                <h2 className="text-3xl md:text-5xl lg:text-7xl font-extrabold mb-3 md:mb-6 leading-tight drop-shadow-lg tracking-tight">
-                  {banner.title}
-                </h2>
+                {index === 0 ? (
+                  <h1 className="text-3xl md:text-5xl lg:text-7xl font-extrabold mb-3 md:mb-6 leading-tight drop-shadow-lg tracking-tight">
+                    {banner.title}
+                  </h1>
+                ) : (
+                  <h2 className="text-3xl md:text-5xl lg:text-7xl font-extrabold mb-3 md:mb-6 leading-tight drop-shadow-lg tracking-tight">
+                    {banner.title}
+                  </h2>
+                )}
                 <p className="text-base md:text-2xl mb-6 md:mb-8 opacity-90 leading-relaxed font-medium max-w-xl shadow-black/5">
                   {banner.subtitle}
                 </p>

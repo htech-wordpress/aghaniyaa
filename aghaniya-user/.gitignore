@@ -30,3 +30,5 @@ hostinger-public_html.zip
 !package-lock.json
 !tsconfig*.json
 !components.json
+!public/.well-known/*.json
+!public/.well-known/**/*.json
