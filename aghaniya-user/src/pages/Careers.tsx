@@ -7,6 +7,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollAnimation } from '@/components/ScrollAnimation';
 import { Briefcase, Users, Target } from 'lucide-react';
+import { HostedLeadFormFrame } from '@/components/HostedLeadFormFrame';
+import { resolveLeadFormConfig } from '@/lib/brandLinks';
 import { saveLeadAsync } from '@/lib/leads';
 
 const experienceLevels = ['0-2 years', '2-5 years', '5-10 years', '10+ years'];
@@ -45,6 +47,10 @@ export function Careers() {
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const careersFormConfig = resolveLeadFormConfig('job_application');
+  const showHostedCareersForm =
+    careersFormConfig.mode === 'iframe' || careersFormConfig.mode === 'link';
 
   const handleChange = (field: keyof typeof formData, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -202,7 +208,13 @@ export function Careers() {
                   Fill in your details and our HR team will reach out with suitable opportunities.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="p-8 md:p-12">
+              <CardContent className="p-6 sm:p-8 md:p-12">
+                {showHostedCareersForm ? (
+                  <HostedLeadFormFrame
+                    title="Careers Application Form — Aghaniya Enterprises LLP"
+                    config={careersFormConfig}
+                  />
+                ) : (
                 <form onSubmit={handleSubmit} className="space-y-8">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                     <div className="space-y-2">
@@ -357,6 +369,7 @@ export function Careers() {
                     {isSubmitting ? 'Submitting...' : 'Submit Profile'}
                   </Button>
                 </form>
+                )}
               </CardContent>
             </Card>
           </div>

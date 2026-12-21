@@ -5,6 +5,8 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { HostedLeadFormFrame } from '@/components/HostedLeadFormFrame';
+import { resolveLeadFormConfig } from '@/lib/brandLinks';
 import { saveLeadAsync } from '@/lib/leads';
 import type { LeadCategory } from '@/lib/storage';
 import { CheckCircle2, FileText, UserCheck } from 'lucide-react';
@@ -32,6 +34,13 @@ export function LoanForm({ loanType, description, category, initialMobile, featu
     monthlyIncome: '',
     message: '',
   });
+
+  const loanFormConfig = resolveLeadFormConfig('website', {
+    mobile: initialMobile,
+    reason: loanType,
+  });
+  const showHostedLoanForm =
+    loanFormConfig.mode === 'iframe' || loanFormConfig.mode === 'link';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -197,8 +206,14 @@ export function LoanForm({ loanType, description, category, initialMobile, featu
                 <p className="text-slate-300">Fill in your details below and our team will get back to you with the best offers.</p>
               </div>
 
-              <CardContent className="p-8">
-                <form onSubmit={handleSubmit} className="space-y-6">
+              <CardContent className="p-4 sm:p-8">
+                {showHostedLoanForm ? (
+                  <HostedLeadFormFrame
+                    title={`Apply for ${loanType}`}
+                    config={loanFormConfig}
+                  />
+                ) : (
+                  <form onSubmit={handleSubmit} className="space-y-6">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
                       <Label htmlFor="fullName" className="text-slate-700">Full Name *</Label>
@@ -342,6 +357,7 @@ export function LoanForm({ loanType, description, category, initialMobile, featu
                     Submit Application
                   </Button>
                 </form>
+                )}
               </CardContent>
             </Card>
           </div>

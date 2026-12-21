@@ -170,10 +170,49 @@
     }
   </script>
 
+  <script>
+    document.documentElement.classList.add('js-enabled');
+  </script>
+  <style>
+    #ssr-fallback {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 64rem;
+      margin: 0 auto;
+      padding: 2rem 1.25rem;
+      color: #0f172a;
+      line-height: 1.6;
+    }
+    html.js-enabled #ssr-fallback {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    @media (scripting: enabled) {
+      #ssr-fallback {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+    }
+  </style>
+
 </head>
 
 <body>
   <div id="root">
+    <div id="ssr-fallback">
     <header>
       <a href="/">Aghaniya Enterprises LLP</a>
       <nav aria-label="Primary Navigation">
@@ -223,6 +262,7 @@
         <a href="/sitemap.xml">Sitemap</a>
       </nav>
     </footer>
+    </div>
   </div>
   <script type="module" src="/src/main.tsx"></script>
 </body>

@@ -6,6 +6,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollAnimation } from '@/components/ScrollAnimation';
+import { HostedLeadFormFrame } from '@/components/HostedLeadFormFrame';
+import { resolveLeadFormConfig } from '@/lib/brandLinks';
 import { saveLeadAsync } from '@/lib/leads';
 
 const locations = [
@@ -30,6 +32,10 @@ export function BecomeDSA() {
     });
 
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const dsaFormConfig = resolveLeadFormConfig('website', { reason: 'Become a DSA Partner' });
+    const showHostedDsaForm =
+        dsaFormConfig.mode === 'iframe' || dsaFormConfig.mode === 'link';
 
     const handleChange = (field: keyof typeof formData, value: string) => {
         setFormData((prev) => ({ ...prev, [field]: value }));
@@ -89,7 +95,14 @@ export function BecomeDSA() {
                                         Fill in your details to register as a partner.
                                     </CardDescription>
                                 </CardHeader>
-                                <CardContent className="p-6">
+                                <CardContent className="p-4 sm:p-6">
+                                    {showHostedDsaForm ? (
+                                        <HostedLeadFormFrame
+                                            title="DSA Registration Form — Aghaniya Enterprises LLP"
+                                            config={dsaFormConfig}
+                                            minHeightClassName="min-h-[680px]"
+                                        />
+                                    ) : (
                                     <form onSubmit={handleSubmit} className="space-y-4">
                                         <div className="space-y-2">
                                             <Label htmlFor="fullName" className="text-slate-700">Name *</Label>
@@ -178,6 +191,7 @@ export function BecomeDSA() {
                                             {isSubmitting ? 'Submitting...' : 'Register as DSA'}
                                         </Button>
                                     </form>
+                                    )}
                                 </CardContent>
                             </Card>
                         </ScrollAnimation>

@@ -18,6 +18,8 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { HostedLeadFormFrame } from '@/components/HostedLeadFormFrame';
+import { resolveLeadFormConfig } from '@/lib/brandLinks';
 import { saveLeadAsync } from '@/lib/leads';
 import type { LoanProduct } from '@/lib/stats';
 
@@ -150,6 +152,10 @@ interface ContactFormCardProps {
 export function ContactFormCard({ loanProducts }: ContactFormCardProps) {
   const [formData, setFormData] = useState<ContactFormState>(INITIAL_FORM_STATE);
   const [customCityMode, setCustomCityMode] = useState(false);
+
+  const contactFormConfig = resolveLeadFormConfig('contacts');
+  const showHostedContactForm =
+    contactFormConfig.mode === 'iframe' || contactFormConfig.mode === 'link';
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submittedRef, setSubmittedRef] = useState<{ id: string; name: string } | null>(null);
@@ -249,7 +255,12 @@ export function ContactFormCard({ loanProducts }: ContactFormCardProps) {
       </CardHeader>
 
       <CardContent className="p-6 sm:p-8">
-        {submittedRef ? (
+        {showHostedContactForm ? (
+          <HostedLeadFormFrame
+            title="Contact Inquiry Form — Aghaniya Enterprises LLP"
+            config={contactFormConfig}
+          />
+        ) : submittedRef ? (
           <div
             role="status"
             aria-live="polite"
